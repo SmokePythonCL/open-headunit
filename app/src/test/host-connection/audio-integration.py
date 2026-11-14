@@ -18,7 +18,8 @@ cache = Path.home() / ".gradle/caches/modules-2/files-2.1"
 
 
 def jar(group, artifact, version="*"):
-    matches = sorted((cache / group / artifact).glob(version + "/*/*.jar"))
+    matches = sorted(path for path in (cache / group / artifact).glob(version + "/*/*.jar")
+                     if path.name == artifact + "-" + path.parent.parent.name + ".jar")
     if not matches:
         raise SystemExit("Missing cached compiler dependency; run :app:testGithubDebugUnitTest first")
     return matches[0]
@@ -62,6 +63,7 @@ def member_block(declaration, source=service):
 
 
 comm = (repo / "app/src/main/java/com/andrerinas/openheadunit/connection/CommManager.kt").read_text()
+transport = (repo / "app/src/main/java/com/andrerinas/openheadunit/aap/AapTransport.kt").read_text()
 
 lifecycle_fixture = output / "LifecycleFixture.kt"
 lifecycle = (base / "LifecycleFixture.kt").read_text()
@@ -71,10 +73,15 @@ for marker, declaration, source in [
     ("ADVANCE", "private inline fun withLiveTransport(", comm),
     ("DISCONNECT", "fun disconnect(", comm),
     ("CANCEL_SETTINGS", "fun cancelPendingSettingsRestart()", comm),
+    ("END_CAUSE", "enum class EndCause", comm),
     ("DISCONNECTED_STATE", "class Disconnected(", comm),
     ("REACHED_SSL", "private fun reachedSsl()", comm),
     ("QUIT", "private fun transportedQuited(", comm),
+    ("MANAGER_FOCUS_SUPPRESSION", "fun setProjectionVideoFocusSuppressed(", comm),
+    ("TRANSPORT_FOCUS_SUPPRESSION", "internal fun setProjectionVideoFocusSuppressed(", transport),
     ("OBSERVER", "private fun observeConnectionState()", service),
+    ("XYAUTO", "private fun refreshXyAutoMediaPolicy(", service),
+    ("XYAUTO_SESSION", "internal val acceptedWirelessAudioSession:", comm),
 ]:
     lifecycle = lifecycle.replace("// PRODUCTION " + marker + "\n",
         member_block(declaration, source).replace("CommManager.ConnectionState", "ConnectionState").replace("this@AapService", "this@ObserverFixture") + "\n")
@@ -84,6 +91,11 @@ recovery = output / "SettingsRestartRecovery.kt"
 recovery.write_text((repo / "app/src/main/java/com/andrerinas/openheadunit/connection/SettingsRestartRecovery.kt").read_text()
                    .replace("package com.andrerinas.openheadunit.connection", "package com.andrerinas.openheadunit.decoder.audio"))
 sources.append(recovery)
+end_cause_policy = output / "EndCausePolicy.kt"
+end_cause_policy.write_text((repo / "app/src/main/java/com/andrerinas/openheadunit/connection/EndCausePolicy.kt").read_text()
+                            .replace("package com.andrerinas.openheadunit.connection", "package com.andrerinas.openheadunit.decoder.audio")
+                            .replace("import com.andrerinas.openheadunit.connection.CommManager.EndCause\n", ""))
+sources.append(end_cause_policy)
 raise_policy = output / "ProjectionRaiseDeadlinePolicy.kt"
 raise_policy.write_text((repo / "app/src/main/java/com/andrerinas/openheadunit/aap/ProjectionRaiseDeadlinePolicy.kt").read_text()
                         .replace("package com.andrerinas.openheadunit.aap", "package com.andrerinas.openheadunit.decoder.audio"))

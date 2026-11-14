@@ -57,7 +57,7 @@ class AudioDecoder {
     @Synchronized fun getTrack(channel: Int, session: PlaybackSession = activeSession): AudioTrackWrapper? {
         if (!accepts(session)) return null
         val track = audioTracks[channel] ?: return null
-        if (track.isPlaybackHealthy()) return track
+        if (track.isOutputOwnerAlive()) return track
         stop(channel, session)
         return null
     }
@@ -91,10 +91,11 @@ class AudioDecoder {
         track?.pauseForIdle()
     }
 
-    @Synchronized fun preparePlayback(channel: Int, session: PlaybackSession = activeSession): Any? = getTrack(channel, session)?.let {
-        it.preparePlayback()
-        it.playbackOwner
-    }
+    @Synchronized fun preparePlayback(channel: Int, session: PlaybackSession = activeSession): Any? =
+        getTrack(channel, session)?.takeIf { it.canAcceptAudioInput() }?.let {
+            it.preparePlayback()
+            it.playbackOwner
+        }
 
     /** Park all channels (e.g. on device sleep/screen-off) so AudioTrack does not block in ALSA. */
     fun pauseAll(session: PlaybackSession = activeSession) {
@@ -136,7 +137,8 @@ class AudioDecoder {
         attachHwDspEqualizer: Boolean = false,
         preferAAudio: Boolean = false,
         isAdts: Boolean = false,
-        session: PlaybackSession = activeSession
+        session: PlaybackSession = activeSession,
+        matchingMode: AudioTimeCorrectionMode = AudioTimeCorrectionMode.OHU
     ) {
         if (!accepts(session)) return
         // This decoder is reused across connections. Retiring owners must keep their session's
@@ -162,7 +164,8 @@ class AudioDecoder {
             if (staticAudioFocus && mixer == null) {
                 mixer = AudioMixer(stream, attachHwDspEqualizer, preferAAudio = preferAAudio,
                     keepOutputActive = true, duckMediaForSpeech = true, canRender = callbacks.canRender,
-                    onSpeechActiveChanged = duckingCallback)
+                    onSpeechActiveChanged = duckingCallback,
+                    matchingMode = matchingMode)
                     .also { it.start() }
                 createdSharedMixer = true
                 AppLog.i("AudioDecoder: Created shared AudioMixer on channel $channel")
@@ -172,7 +175,7 @@ class AudioDecoder {
                 AudioMixer(stream, attachHwDspEqualizer, audioLatencyMultiplier, preferAAudio,
                     canRender = callbacks.canRender,
                     onRecoveryActivity = { callbacks.activity(channel, owner) },
-                    onSpeechActiveChanged = duckingCallback).also { it.start() }
+                    onSpeechActiveChanged = duckingCallback, matchingMode = matchingMode).also { it.start() }
             }
             val track = AudioTrackWrapper(
                 sampleRateInHz = sampleRate,
@@ -192,7 +195,7 @@ class AudioDecoder {
                 onOwnerRetired = retireOwner,
                 isAdts = isAdts
             ).also { candidate = it }
-            if (!track.isPlaybackHealthy() || !owner.publishIfActive {
+            if (!track.isOutputOwnerAlive() || !owner.publishIfActive {
                 callbacks.registered(channel, owner)
                 audioTracks.put(channel, track)?.stopPlayback()
             }) {

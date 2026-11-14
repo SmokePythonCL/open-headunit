@@ -7,8 +7,11 @@
         rikka.shizuku.provider, rikka.shizuku.api, rikka.shizuku.shared, rikka.shizuku.aidl, com.topjohnwu.superuser" />
 
     <queries>
+        <package android:name="com.xygala.bluetooth" />
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.syu.ms" />
+        <!-- Rootless HCT bridge discovery when SELinux hides /dev/goc_serial. -->
+        <package android:name="android.microntek.mtcser" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -54,6 +57,7 @@
         android:name="com.andrerinas.openheadunit.permission.NAVIGATION_UPDATE"
         android:protectionLevel="signature" />
 
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -244,9 +248,19 @@
             android:windowSoftInputMode="stateHidden|adjustResize"
             android:theme="@style/AppTheme" />
 
+        <!--
+            taskAffinity/excludeFromRecents: the first-run wizard lives in a task of its own. The
+            main screen is singleTask, so any Home intent (picking this app as home from the
+            wizard's launcher step, the Home key with the app as home) clears whatever sits above
+            it in its task. Out of that task the wizard survives at the step it was on, and
+            MainActivity's NEW_TASK start brings this task back instead of making a second wizard.
+            It stays out of Recents, where it would be a second card for the same app.
+        -->
         <activity
             android:name=".main.OnboardingActivity"
+            android:excludeFromRecents="true"
             android:exported="false"
+            android:taskAffinity="${applicationId}.onboarding"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/AppTheme" />
 
@@ -264,6 +278,18 @@
         <service
             android:name=".main.FloatingButtonService"
             android:exported="false" />
+
+        <!-- Ends the permission record's entry when Android answers, even while AapService is
+             down. Only our own PendingIntents reach it, so it is not exported. -->
+        <receiver
+            android:name=".connection.usb.UsbPermissionResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.andrerinas.openheadunit.ACTION_USB_DEVICE_PERMISSION" />
+                <data android:scheme="ohu-usb-ask" />
+                <data android:scheme="ohu-usb-recovery" />
+            </intent-filter>
+        </receiver>
 
         <!-- AndroidX MediaButtonReceiver: Routes MEDIA_BUTTON intents to AapService
              on Android 8+ where implicit broadcasts to manifest-registered receivers
@@ -316,6 +342,22 @@
                 <action android:name="com.andrerinas.openheadunit.ACTION_STOP_LOG_CAPTURE" />
                 <action android:name="com.andrerinas.openheadunit.ACTION_EXPORT_LOG" />
                 <action android:name="com.andrerinas.openheadunit.ACTION_LOG_MARKER" />
+                <action android:name="com.andrerinas.openheadunit.ACTION_SCREEN_OFF" />
+                <action android:name="com.andrerinas.openheadunit.ACTION_SCREEN_ON" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".app.ScreenOffAdminReceiver"
+            android:exported="true"
+            android:label="@string/screen_off_admin_label"
+            android:description="@string/screen_off_admin_description"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/screen_off_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
             </intent-filter>
         </receiver>
 

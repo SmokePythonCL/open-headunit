@@ -1,5 +1,7 @@
 package selflaunch
 
+import com.andrerinas.openheadunit.connection.bluetooth.xyauto.XyAutoMediaSession
+
 import com.andrerinas.openheadunit.connection.wifi.scan.WifiScanControl
 import com.andrerinas.openheadunit.connection.wifi.modes.WifiLauncherNative
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeStrategy
@@ -9,6 +11,7 @@ import kotlinx.coroutines.Delay
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -56,7 +59,14 @@ class QueuedMain : MainCoroutineDispatcher(), Delay {
 }
 class CommManager {
     val attemptUserRequested = false
+    var isProjectionVideoFocusSuppressed = false
+    val videoFocus = mutableListOf<com.andrerinas.openheadunit.aap.protocol.messages.VideoFocusEvent>()
+    fun send(event: com.andrerinas.openheadunit.aap.protocol.messages.VideoFocusEvent) {
+        videoFocus.add(event)
+    }
     enum class DisconnectReason { CONNECTION_ENDED, SETTINGS_RESTART, PROJECTION_UNRAISED }
+    // END_CAUSE
+    class ProjectionConnection { enum class Type { USB, WIFI } }
     sealed class ConnectionState {
         // STATE
         object Connecting : ConnectionState()
@@ -77,6 +87,7 @@ class CommManager {
     val isUsbSession = false
     var isWirelessSession = false
     var acceptedWirelessSession: Any? = null
+    val acceptedWirelessAudioSession get() = acceptedWirelessSession
     var isLoopbackSession = false
     var reports = 0
     var metadata = "old"
@@ -84,7 +95,8 @@ class CommManager {
     fun reportError(message: String, state: ConnectionState.Disconnected? = null) { reports++ }
     fun emitError(message: String) { reports++ }
     fun disconnect() { cancelPendingSettingsRestart() }
-    suspend fun awaitDisconnectComplete() {}
+    var teardown: CompletableDeferred<Unit>? = null
+    suspend fun awaitDisconnectComplete() { teardown?.await() }
 }
 class SelfLauncherManager(private val service: Service, private val wifiLauncherManager: WifiLauncherManager) {
     var isActive = false
@@ -96,10 +108,13 @@ class SelfLauncherManager(private val service: Service, private val wifiLauncher
     private var retiredSettingsTerminal: CommManager.ConnectionState.Disconnected? = null
     private var selfModeVpnWatchdog: Job? = null
     private fun installedPath(service: Service) = if (service.modern) SelfLaunchPath.HEADUNIT_SERVER else SelfLaunchPath.LEGACY
-    private fun adoptDummyVpn() { service.vpnAdoptions++ }
+    private val VPN_TIMEOUT_MS = 120_000L
+    // ADOPT_VPN
     fun stopDummyVpnWatchdog() { selfModeVpnWatchdog?.cancel(); selfModeVpnWatchdog = null }
     fun handleNeverConnect() { service.resolvePrompts++ }
     fun currentLaunch() = launchJob
+    fun isLaunchInFlight() = launchInFlight
+    fun clearLaunchInFlight() { launchInFlight = false }
     fun inFlight() = launchInFlight
     // START
     // STOP
@@ -130,28 +145,57 @@ class SelfLauncherBTDiscovery(manager: SelfLauncherManager, services: SelfLaunch
 
 // Android effects are observable at the same calls made by production methods.
 object App { fun provide(service: Service) = service }
-object AppLog { fun i(s: String) {}; fun w(s: String) {}; fun w(s: String, e: Throwable) {}; fun e(s: String) {} }
-object DummyVpnPolicy { enum class Reason { SELF_MODE_NEVER_CONNECTED, SELF_MODE_SESSION_LIVE } }
+object AppLog { fun i(s: String) {}; fun w(s: String) {}; fun w(s: String, e: Throwable) {}; fun w(tag: String, s: String) {}; fun e(s: String) {} }
+object VpnControl {
+    fun isVpnAvailable() = true
+    fun isPrepared(service: Service) = service.vpnPrepared
+    fun startVpn(service: Service, excludeSelf: Boolean) {
+        service.vpnExcludeSelfRequests.add(excludeSelf)
+        service.vpnCommands.add(service.vpnRequests.issue())
+    }
+}
 class ConnectivityManager { var activeNetwork: Any? = null }
 object Context { const val CONNECTIVITY_SERVICE = "connectivity" }
 object Build { object VERSION { var SDK_INT = 23 }; object VERSION_CODES { const val M = 23 } }
 const val AA_PACKAGE = "fixture.gearhead"
-class Intent(val action: String? = null) {
+class Intent(var action: String? = null) {
+    constructor(context: Service, target: Class<*>) : this()
+    private val extras = mutableMapOf<String, Any>()
     fun setPackage(name: String) {}
     fun setClassName(pkg: String, name: String) {}
     fun addFlags(flags: Int) {}
-    fun putExtra(key: String, value: Any) {}
-    fun getBooleanExtra(key: String, default: Boolean) = default
+    fun putExtra(key: String, value: Any) { extras[key] = value }
+    fun getBooleanExtra(key: String, default: Boolean) = extras[key] as? Boolean ?: default
     companion object { const val FLAG_ACTIVITY_NEW_TASK = 1 }
 }
+object ContextCompat {
+    fun startForegroundService(service: Service, intent: Intent) { service.homeCommands.add(intent) }
+}
+object HomeFragment { var forceSelfModeLaunch = false }
+class Main(private val service: Service) {
+    fun requestSelf() = forceSelfModeLaunch()
+    // MAIN_COMMAND
+}
+class Home(private val service: Service) {
+    private fun requireContext() = service
+    fun requestSelf(needsVpn: Boolean) = startSelfModeInternal(needsVpn)
+    // HOME_COMMAND
+}
+class FixtureMedia { var isActive = false; fun setMetadata(value: Any?) {} }
 class WifiLauncherManual(manager: WifiLauncherManager)
 class WifiLauncherManager {
+    private val generation = WirelessCleanupGeneration()
+    fun cleanupTicket() = generation.capture()
+    fun isCleanupCurrent(ticket: Any) = generation.isCurrent(ticket)
+    var cancelledByUser = false
+    fun noteRearm() { cancelledByUser = false; generation.advance() }
     var active: Any? = null
     var listenerStarts = 0
     var stops = 0
     val sharedServices get() = this
     fun startWirelessServer(launcher: Any) { listenerStarts++ }
     fun stopForUser() { stops++ }
+    fun stop() { stops++ }
 }
 class UsbLauncherManager { var projectionHandshakeFailures = 0; fun onHandshakeFailed() {}; fun isSwitchingToProjection() = false; fun stopForUser() {} }
 enum class ConnectionStage { IDLE, USB_ATTACHED, USB_SWITCHING }
@@ -164,6 +208,7 @@ object SessionStateIntent {
     const val REASON_SETTINGS_RESTART = 4; const val REASON_USER_EXIT = 1; const val REASON_LINK_LOST = 2; const val REASON_PHONE_LEFT = 3
 }
 object StationStandDown { fun onSessionLive(service: Any, held: Long?) {} }
+object Esp32RelaySession { fun shouldNotifyProjection(service: Any) = false; fun notifyProjection(up: Boolean) {} }
 object SystemClock { fun elapsedRealtime() = 0L }
 class Service(private var hasEverConnected: Boolean = true, val commManager: CommManager = CommManager()) : AutoCloseable {
     private class ReconnectTimer { fun onStateChanged() {} }
@@ -181,6 +226,7 @@ class Service(private var hasEverConnected: Boolean = true, val commManager: Com
     private var sessionEndedByHand = false
     private val packageName = "fixture"
     private val ACTION_REQUEST_NIGHT_MODE_UPDATE = "night"
+    var isDestroying = false
     var connectedCallbacks = 0
     var ordinaryDisconnects = 0
     fun startObserver() { observeConnectionState() }
@@ -195,7 +241,9 @@ class Service(private var hasEverConnected: Boolean = true, val commManager: Com
     private fun armProjectionRaiseDeadline(value: Any) {}
     private fun launchAapProjectionActivity() = Unit
     private fun sendBroadcast(intent: Intent) {}
+    // XYAUTO
     private fun maybeAutoResumePlaybackOnReconnect() {}
+    // SELF_END_POLICY
     // OBSERVER
     val network = ConnectivityManager()
     var modern = false
@@ -203,7 +251,23 @@ class Service(private var hasEverConnected: Boolean = true, val commManager: Com
     var directConnects = 0
     var directLaunchHook: (suspend () -> Unit)? = null
     var fallbacks = 0
-    var vpnAdoptions = 0
+    val homeCommands = mutableListOf<Intent>()
+    internal val vpnRequests = DummyVpnStartRequests()
+    val vpnCommands = mutableListOf<String>()
+    var tunnel = false
+    fun deliverVpn() { vpnCommands.toList().forEach { vpnRequests.runIfCurrent(it) { tunnel = true } }; vpnCommands.clear() }
+    private fun safeMediaSessionCall(action: (FixtureMedia) -> Unit) { action(FixtureMedia()) }
+    private fun updateMediaSessionState(connected: Boolean) {}
+    fun deliverHomeCommand() {
+        val intent = homeCommands.removeAt(0)
+        when (intent.action) {
+            // START_ACTION
+        }
+    }
+    var dummyVpnOwner: DummyVpnPolicy.Owner? = null
+    var vpnPrepared = true
+    val vpnExcludeSelfRequests = mutableListOf<Boolean>()
+    var vpnReleases = 0
     var vpnStops = 0
     var liveVpnReleases = 0
     var resolvePrompts = 0
@@ -214,6 +278,12 @@ class Service(private var hasEverConnected: Boolean = true, val commManager: Com
     fun startActivity(intent: Intent) { activities++ }
     fun stopDummyVpn(reason: DummyVpnPolicy.Reason) {
         if (reason == DummyVpnPolicy.Reason.SELF_MODE_SESSION_LIVE) liveVpnReleases++ else vpnStops++
+        if (DummyVpnPolicy.shouldStop(dummyVpnOwner, reason)) {
+            vpnReleases++
+            vpnRequests.stop { tunnel = false }
+            dummyVpnOwner = null
+            manager.stopDummyVpnWatchdog()
+        }
     }
     fun cancelAction(intent: Intent? = null): Int {
         when (ACTION_CANCEL_WIRELESS) {
@@ -230,6 +300,8 @@ class Service(private var hasEverConnected: Boolean = true, val commManager: Com
     }
     override fun close() { serviceScope.cancel(); main.drain() }
     companion object {
+        const val ACTION_START_SELF_MODE = "start-self"
+        const val EXTRA_SELF_MODE_VPN = "needs-vpn"
         const val ACTION_CANCEL_WIRELESS = "cancel"
         const val EXTRA_USB_ATTEMPT = "usb"
         const val START_STICKY = 1
@@ -237,11 +309,81 @@ class Service(private var hasEverConnected: Boolean = true, val commManager: Com
 }
 
 fun main() {
+    Service().use { s ->
+        Main(s).requestSelf(); s.deliverHomeCommand(); s.main.drain()
+        val originalJob = s.manager.currentLaunch()
+        check(s.manager.inFlight() && s.wifiLauncherManager.listenerStarts == 1)
+        check(s.vpnCommands.isEmpty() && s.activities == 0)
+        Home(s).requestSelf(true); s.deliverHomeCommand()
+        check(s.manager.currentLaunch() === originalJob)
+        check(s.vpnExcludeSelfRequests == listOf(false))
+        s.deliverVpn(); check(s.tunnel)
+        s.network.activeNetwork = Any()
+        s.main.advanceBy(100); s.main.drain()
+        check(s.activities == 1 && s.wifiLauncherManager.listenerStarts == 1)
+    }
+    Service().use { s ->
+        s.dummyVpnOwner = DummyVpnPolicy.Owner.SESSION
+        VpnControl.startVpn(s, true)
+        val oldRequest = s.vpnCommands.single()
+        Home(s).requestSelf(true)
+        check(s.vpnCommands.size == 1) { "Home must not start VPN before admission" }
+        // Current old terminal cleanup wins before the service receives the Self command.
+        s.stopDummyVpn(DummyVpnPolicy.Reason.SESSION_ENDED)
+        s.deliverHomeCommand()
+        check(s.dummyVpnOwner == DummyVpnPolicy.Owner.SELF_MODE)
+        check(!s.vpnRequests.runIfCurrent(oldRequest) { error("old request survived cleanup") })
+        s.deliverVpn()
+        check(s.tunnel && s.vpnExcludeSelfRequests == listOf(true, false))
+    }
+    for (needsVpn in listOf(false, true)) Service().use { s ->
+        s.commManager.connectionState.value = CommManager.ConnectionState.Connected
+        Home(s).requestSelf(needsVpn); s.deliverHomeCommand()
+        check(s.vpnCommands.isEmpty()) { "rejected launch requested VPN" }
+    }
+    Service().use { s ->
+        s.modern = true
+        Home(s).requestSelf(false); s.deliverHomeCommand()
+        check(s.vpnCommands.isEmpty()) { "online/5277 launch gained an unrequested VPN" }
+    }
+    Service().use { s ->
+        s.dummyVpnOwner = DummyVpnPolicy.Owner.SESSION
+        s.manager.start()
+        // Old terminal cleanup may already have preserved this newly accepted Self launch.
+        // Cancelling before its queued body runs must still release the transferred VPN.
+        check(s.dummyVpnOwner == DummyVpnPolicy.Owner.SELF_MODE)
+        s.manager.stop()
+        s.main.drain()
+        check(s.dummyVpnOwner == null && s.vpnReleases == 1)
+        check(s.activities == 0 && s.wifiLauncherManager.listenerStarts == 0)
+    }
+    for (prepared in listOf(true, false)) Service().use { s ->
+        // The old Native session owns a VPN when a new Self launch overtakes its observer.
+        s.modern = true
+        s.vpnPrepared = prepared
+        s.dummyVpnOwner = DummyVpnPolicy.Owner.SESSION
+        s.manager.start()
+        s.main.drain()
+        check(s.dummyVpnOwner == DummyVpnPolicy.Owner.SELF_MODE)
+        check(s.vpnExcludeSelfRequests == if (prepared) listOf(false) else emptyList<Boolean>())
+        s.main.advanceBy(120_000L)
+        s.main.drain()
+        check(s.dummyVpnOwner == null && s.vpnReleases == 1) { "Self timeout left old SESSION VPN alive" }
+    }
+    Service().use { s ->
+        s.modern = true
+        s.dummyVpnOwner = DummyVpnPolicy.Owner.SESSION
+        s.manager.start()
+        s.main.drain()
+        s.stopDummyVpn(DummyVpnPolicy.Reason.SELF_MODE_SESSION_LIVE)
+        check(s.dummyVpnOwner == null && s.vpnReleases == 1)
+    }
     val originalSdk = Build.VERSION.SDK_INT
     try {
         for (sdk in listOf(23, 33)) {
             Build.VERSION.SDK_INT = sdk
             WifiScanControl.calls.clear()
+            XyAutoMediaSession.calls.clear()
             Service(false).use { s ->
                 // A local socket is still Self even when a Native launcher remains selected.
                 s.commManager.isWirelessSession = true
@@ -251,6 +393,7 @@ fun main() {
                 s.startObserver(); s.main.drain()
                 s.commManager.connectionState.value = CommManager.ConnectionState.TransportStarted
                 s.main.drain()
+                check(XyAutoMediaSession.calls.all { it.session == null }) { "Self loopback acquired XYAuto policy" }
                 check(WifiScanControl.calls.size == if (sdk >= 26) 2 else 0)
                 check(WifiScanControl.calls.all { it == WifiScanControl.Call(s) }) {
                     "Self loopback acquired wireless scan control"
@@ -360,7 +503,7 @@ fun main() {
         s.main.drain()
         check(job.isCancelled)
         check(s.wifiLauncherManager.listenerStarts == 0 && s.activities == 0 && s.directConnects == 0)
-        check(s.vpnAdoptions == 0 && !s.manager.isActive && !s.manager.inFlight())
+        check(s.dummyVpnOwner == null && !s.manager.isActive && !s.manager.inFlight())
         check(!saved.holdsSettingsWake(0))
     }
     // Cancel while the actual legacy launcher is suspended in its network wait.
@@ -657,6 +800,55 @@ fun main() {
         check(job.isCancelled && !entered)
         s.manager.start(saved)
         check(s.manager.currentLaunch() == null && !s.manager.isActive)
+    }
+    // Actual Self start publishes its cleanup ownership before the queued launcher runs.
+    Service().use { s ->
+        val old = s.wifiLauncherManager.cleanupTicket()
+        s.manager.start()
+        check(!s.wifiLauncherManager.isCleanupCurrent(old))
+    }
+    // The actual service X action must not stop a same-instance re-arm after its await.
+    for (rearmed in listOf(false, true)) Service().use { s ->
+        s.commManager.connectionState.value = CommManager.ConnectionState.Connecting
+        s.commManager.teardown = CompletableDeferred()
+        s.cancelAction()
+        s.main.drain()
+        check(s.wifiLauncherManager.stops == 0)
+        if (rearmed) s.wifiLauncherManager.noteRearm()
+        s.commManager.teardown!!.complete(Unit)
+        s.main.drain()
+        check(s.wifiLauncherManager.stops == if (rearmed) 0 else 1)
+    }
+    Service().use { s ->
+        s.commManager.connectionState.value = CommManager.ConnectionState.Connecting
+        s.commManager.teardown = CompletableDeferred()
+        s.cancelAction()
+        s.main.drain()
+        // Automatic socket progress is not an explicit replacement for the user's X.
+        s.commManager.connectionState.value = CommManager.ConnectionState.Connected
+        s.commManager.teardown!!.complete(Unit)
+        s.main.drain()
+        check(s.wifiLauncherManager.stops == 1)
+    }
+    // The physical live state can be conflated away while a manual legacy launch waits.
+    // Execute the production service Self-end branch, not a flag-only test double.
+    for (physical in listOf(false, true)) Service().use { s ->
+        s.commManager.connectionState.value = CommManager.ConnectionState.Connecting
+        s.manager.start(); s.main.drain()
+        val first = checkNotNull(s.manager.currentLaunch())
+        s.commManager.connectionState.value = CommManager.ConnectionState.Connected
+        val ended = CommManager.ConnectionState.Disconnected(hadPhysicalConnection = physical)
+        s.commManager.connectionState.value = ended
+        s.manager.onConnectionEnded(ended)
+        s.applySelfEndPolicy(ended)
+        check(first.isCancelled == physical)
+        check(s.wifiLauncherManager.stops == 0) { "in-flight wireless decision changed" }
+        if (physical) {
+            s.manager.start(); s.main.drain()
+            s.network.activeNetwork = Any()
+            s.main.advanceBy(100); s.main.drain()
+            check(s.activities == 1) { "retired Self launch ran alongside its replacement" }
+        }
     }
     println("PASS: real Self queued entry, legacy network wait, ownership takeover, stale permission, owned deadline and timeout takeover, conflated live/terminal delivery, replacement launch and bind-after-cancel")
 }

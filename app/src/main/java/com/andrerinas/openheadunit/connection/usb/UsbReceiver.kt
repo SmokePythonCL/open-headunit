@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.net.Uri
+import androidx.core.content.IntentCompat
 
 
 import com.andrerinas.openheadunit.utils.AppLog
@@ -24,6 +26,7 @@ class UsbReceiver(private val mListener: Listener)          // USB Broadcast Rec
         fun onUsbAttach(device: UsbDevice)
         fun onUsbAccessoryDetach()
         fun onUsbPermission(granted: Boolean, connect: Boolean, device: UsbDevice)
+        fun onUsbRecoveryPermission(token: String, granted: Boolean, device: UsbDevice) {}
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -35,12 +38,7 @@ class UsbReceiver(private val mListener: Listener)          // USB Broadcast Rec
             return
         }
 
-        val device: UsbDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
-        } ?: return
+        val device: UsbDevice = deviceOf(intent) ?: return
 
         when (action) {
             UsbManager.ACTION_USB_DEVICE_DETACHED -> // If detach...
@@ -52,7 +50,13 @@ class UsbReceiver(private val mListener: Listener)          // USB Broadcast Rec
                 // If Our App specific Intent for permission request...
                 val permissionGranted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                 val connect = intent.getBooleanExtra(EXTRA_CONNECT, false)
-                mListener.onUsbPermission(permissionGranted, connect, device)
+                val recovery = intent.data?.takeIf { it.scheme == RECOVERY_PERMISSION_SCHEME }
+                if (recovery != null) {
+                    // A late recovery reply must never become an ordinary connect request.
+                    mListener.onUsbRecoveryPermission(recovery.schemeSpecificPart, permissionGranted, device)
+                } else if (intent.data?.scheme == ASK_PERMISSION_SCHEME) {
+                    mListener.onUsbPermission(permissionGranted, connect, device)
+                }
             }
         }
     }
@@ -61,11 +65,13 @@ class UsbReceiver(private val mListener: Listener)          // USB Broadcast Rec
         const val ACTION_USB_DEVICE_PERMISSION = "com.andrerinas.openheadunit" + ".ACTION_USB_DEVICE_PERMISSION"
         const val EXTRA_CONNECT = "EXTRA_CONNECT"
 
-        fun createPermissionPendingIntent(context: Context): PendingIntent {
+        /** The token in the data makes each request its own PendingIntent, so no answer can carry another's. */
+        fun createPermissionPendingIntent(context: Context, token: String): PendingIntent {
             return PendingIntent.getBroadcast(
                 context, 0,
                 Intent(ACTION_USB_DEVICE_PERMISSION).apply {
                     setPackage(context.packageName)
+                    data = Uri.fromParts(ASK_PERMISSION_SCHEME, token, null)
                 },
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
@@ -73,12 +79,35 @@ class UsbReceiver(private val mListener: Listener)          // USB Broadcast Rec
             )
         }
 
+        internal const val ASK_PERMISSION_SCHEME = "ohu-usb-ask"
+        internal const val RECOVERY_PERMISSION_SCHEME = "ohu-usb-recovery"
+
+        fun createRecoveryPermissionPendingIntent(context: Context, token: String): PendingIntent =
+            PendingIntent.getBroadcast(context, 0,
+                Intent(ACTION_USB_DEVICE_PERMISSION).setPackage(context.packageName)
+                    .setData(Uri.fromParts(RECOVERY_PERMISSION_SCHEME, token, null)),
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE
+                else 0)
+
+        /** Every permission answer carries a token in its data, so only this filter matches one. */
+        fun createPermissionFilter() = IntentFilter(ACTION_USB_DEVICE_PERMISSION).apply {
+            addDataScheme(ASK_PERMISSION_SCHEME)
+            addDataScheme(RECOVERY_PERMISSION_SCHEME)
+        }
+
+        /** The request token of a permission answer, ordinary or recovery. */
+        fun permissionToken(intent: Intent): String? = intent.data
+            ?.takeIf { it.scheme == ASK_PERMISSION_SCHEME || it.scheme == RECOVERY_PERMISSION_SCHEME }
+            ?.schemeSpecificPart
+
+        fun deviceOf(intent: Intent): UsbDevice? =
+            IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+
         fun createFilter(): IntentFilter {
             val filter = IntentFilter()
             filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
             filter.addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
-            filter.addAction(ACTION_USB_DEVICE_PERMISSION)
             return filter
         }
 
@@ -87,7 +116,6 @@ class UsbReceiver(private val mListener: Listener)          // USB Broadcast Rec
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> true
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> true
                 UsbManager.ACTION_USB_ACCESSORY_DETACHED -> true
-                ACTION_USB_DEVICE_PERMISSION -> true
                 else -> false
             }
         }

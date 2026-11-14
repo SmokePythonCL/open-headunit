@@ -208,7 +208,7 @@ class NightModeManager(
             }
         }
 
-        // 3. Car Headlight Signal Observer (Settings.System.car_mode: 0 = day, 1 = night)
+        // 3. Car Headlight Signal Observer (Settings.System.car_mode; mapping may be calibrated)
         if (settings.nightMode == Settings.NightMode.CAR_SIGNAL) {
             if (!isCarSignalObserverRegistered) {
                 context.contentResolver.registerContentObserver(

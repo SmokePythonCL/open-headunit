@@ -81,11 +81,22 @@ class DarkModeFragment : Fragment(), SensorEventListener {
 
     // Live screen brightness reading (mirrors how the manager reads it)
     private var cachedBrightness: Int = -1
+    // Live ILL+ reading from Settings.System.car_mode (-1 = unavailable)
+    private var cachedCarMode: Int = -1
     private val brightnessObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             val newBrightness = readBrightness()
             if (newBrightness != cachedBrightness) {
                 cachedBrightness = newBrightness
+                scheduleListRefresh()
+            }
+        }
+    }
+    private val carModeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            val newCarMode = readCarMode()
+            if (newCarMode != cachedCarMode) {
+                cachedCarMode = newCarMode
                 scheduleListRefresh()
             }
         }
@@ -350,10 +361,10 @@ class DarkModeFragment : Fragment(), SensorEventListener {
      */
     private fun addSunriseReference(items: MutableList<SettingItem>, idSuffix: String) {
         val useFixed = pendingUseFixedSunriseLocation == true
-        items.add(SettingItem.InfoBanner("sunriseHelp_$idSuffix", R.string.sunrise_reference_help))
         items.add(SettingItem.SettingEntry(
             stableId = "sunriseSource_$idSuffix",
             nameResId = R.string.sunrise_location_title,
+            helpResId = R.string.sunrise_reference_help,
             value = if (useFixed)
                 getString(R.string.sunrise_location_fixed) +
                     " (%.3f, %.3f)".format(settings.fixedSunriseLatitude, settings.fixedSunriseLongitude)
@@ -441,6 +452,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
         items.add(SettingItem.SegmentedButtonSettingEntry(
             stableId = "locationScope",
             nameResId = R.string.geofence_scope_label,
+            helpResId = R.string.geofence_scope_help,
             options = listOf(
                 getString(R.string.geofence_scope_app),
                 getString(R.string.geofence_scope_aa),
@@ -453,6 +465,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
         items.add(SettingItem.SettingEntry(
             stableId = "outsidePlaces",
             nameResId = R.string.location_outside_label,
+            helpResId = R.string.location_outside_help,
             value = getString(
                 if (pendingLocationOutsideNight == true) R.string.geofence_mode_dark
                 else R.string.geofence_mode_light
@@ -479,7 +492,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
             nameResId = R.string.location_manage_places,
             value = run {
                 val n = settings.geofenceLocations.size
-                if (n == 0) getString(R.string.geofence_none) else getString(R.string.geofence_count_summary, n)
+                if (n == 0) getString(R.string.geofence_none) else resources.getQuantityString(R.plurals.geofence_count_summary, n, n)
             },
             onClick = { _ ->
                 // Persist the location mode before leaving, so it survives the fragment being
@@ -488,6 +501,62 @@ class DarkModeFragment : Fragment(), SensorEventListener {
                 findNavController().navigate(R.id.action_darkModeFragment_to_locationsFragment)
             }
         ))
+    }
+
+    private fun addCarSignalCalibration(items: MutableList<SettingItem>) {
+        val carMode = cachedCarMode
+        val signalAvailable = carMode >= 0
+
+        val infoText = if (signalAvailable) {
+            val mapping = getString(
+                if (settings.carSignalInvert) R.string.car_signal_mapping_inverted
+                else R.string.car_signal_mapping_default
+            )
+            getString(R.string.car_signal_calibration_info_format, carMode, mapping)
+        } else {
+            getString(R.string.car_signal_unavailable)
+        }
+
+        items.add(SettingItem.InfoBanner("carSignalInfo", R.string.car_signal_unavailable, infoText))
+        if (!signalAvailable) return
+
+        items.add(SettingItem.ActionButton(
+            stableId = "carSignalRecalibrate",
+            textResId = R.string.car_signal_recalibrate,
+            isEnabled = true,
+            onClick = {
+                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                    .setTitle(R.string.car_signal_headlights_question)
+                    .setPositiveButton(R.string.car_signal_headlights_on) { _, _ ->
+                        applyCarSignalCalibration(headlightsOn = true)
+                    }
+                    .setNegativeButton(R.string.car_signal_headlights_off) { _, _ ->
+                        applyCarSignalCalibration(headlightsOn = false)
+                    }
+                    .show()
+            }
+        ))
+    }
+
+    private fun applyCarSignalCalibration(headlightsOn: Boolean) {
+        val currentCarMode = readCarMode()
+        if (currentCarMode < 0) {
+            cachedCarMode = -1
+            ToastUtils.showToast(context, getString(R.string.car_signal_unavailable), Toast.LENGTH_SHORT, force = true)
+            updateSettingsList()
+            return
+        }
+
+        cachedCarMode = currentCarMode
+        settings.carSignalInvert = if (headlightsOn) currentCarMode == 0 else currentCarMode != 0
+
+        val nightModeUpdateIntent = Intent(AapService.ACTION_REQUEST_NIGHT_MODE_UPDATE)
+        nightModeUpdateIntent.setPackage(requireContext().packageName)
+        requireContext().sendBroadcast(nightModeUpdateIntent)
+        App.appThemeManager?.forceRefresh()
+
+        ToastUtils.showToast(context, getString(R.string.car_signal_calibration_saved), Toast.LENGTH_SHORT, force = true)
+        updateSettingsList()
     }
 
     /**
@@ -607,6 +676,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
         items.add(SettingItem.SettingEntry(
             stableId = "appTheme",
             nameResId = R.string.app_theme,
+            helpResId = R.string.app_theme_help,
             value = appThemeTitles[pendingAppTheme!!.value],
             onClick = { _ ->
                 val availableAppThemes = Settings.AppTheme.values().filter {
@@ -641,6 +711,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
                 stableId = "useExtremeDarkMode",
                 nameResId = R.string.use_extreme_dark,
                 descriptionResId = R.string.use_extreme_dark_description,
+                helpResId = R.string.use_extreme_dark_help,
                 isChecked = pendingUseExtremeDarkMode!!,
                 onCheckedChanged = { isChecked ->
                     pendingUseExtremeDarkMode = isChecked
@@ -673,6 +744,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
             items.add(SettingItem.SettingEntry(
                 stableId = "appThemeThreshold",
                 nameResId = if (isSensor) R.string.threshold_light_title else R.string.threshold_brightness_title,
+                helpResId = if (isSensor) R.string.threshold_light_help else R.string.threshold_brightness_help,
                 value = displayValue,
                 onClick = { _ ->
                     if (isSensor) {
@@ -716,6 +788,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
             items.add(SettingItem.SettingEntry(
                 stableId = "appThemeStart",
                 nameResId = R.string.night_mode_start,
+                helpResId = R.string.night_mode_time_help,
                 value = formatTime(pendingAppThemeManualStart!!),
                 onClick = { _ ->
                     TimePickerDialog(requireContext(), { _, hour, minute ->
@@ -729,6 +802,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
             items.add(SettingItem.SettingEntry(
                 stableId = "appThemeEnd",
                 nameResId = R.string.night_mode_end,
+                helpResId = R.string.night_mode_time_help,
                 value = formatTime(pendingAppThemeManualEnd!!),
                 onClick = { _ ->
                     TimePickerDialog(requireContext(), { _, hour, minute ->
@@ -750,6 +824,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
         items.add(SettingItem.SettingEntry(
             stableId = "nightMode",
             nameResId = R.string.night_mode,
+            helpResId = R.string.night_mode_help,
             value = run {
                 val base = resources.getStringArray(R.array.night_mode)[pendingNightMode!!.value]
                 if (pendingNightMode == Settings.NightMode.AUTO) {
@@ -803,6 +878,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
             items.add(SettingItem.SettingEntry(
                 stableId = "nightModeThreshold",
                 nameResId = if (isSensor) R.string.threshold_light_title else R.string.threshold_brightness_title,
+                helpResId = if (isSensor) R.string.threshold_light_help else R.string.threshold_brightness_help,
                 value = displayValue,
                 onClick = { _ ->
                     if (isSensor) {
@@ -846,6 +922,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
             items.add(SettingItem.SettingEntry(
                 stableId = "nightModeStart",
                 nameResId = R.string.night_mode_start,
+                helpResId = R.string.night_mode_time_help,
                 value = formatTime(pendingManualStart!!),
                 onClick = { _ ->
                     TimePickerDialog(requireContext(), { _, hour, minute ->
@@ -859,6 +936,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
             items.add(SettingItem.SettingEntry(
                 stableId = "nightModeEnd",
                 nameResId = R.string.night_mode_end,
+                helpResId = R.string.night_mode_time_help,
                 value = formatTime(pendingManualEnd!!),
                 onClick = { _ ->
                     TimePickerDialog(requireContext(), { _, hour, minute ->
@@ -880,7 +958,8 @@ class DarkModeFragment : Fragment(), SensorEventListener {
             items.add(SettingItem.ToggleSettingEntry(
                 stableId = "aaMonochrome",
                 nameResId = R.string.aa_monochrome,
-                descriptionResId = R.string.aa_monochrome_description,
+                descriptionResId = R.string.aa_monochrome_summary,
+                helpResId = R.string.aa_monochrome_description,
                 isChecked = pendingAaMonochromeEnabled!!,
                 onCheckedChanged = { isChecked ->
                     if (isChecked && pendingViewMode != Settings.ViewMode.GLES) {
@@ -922,6 +1001,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
                 items.add(SettingItem.SliderSettingEntry(
                     stableId = "aaDesaturation",
                     nameResId = R.string.aa_desaturation,
+                    helpResId = R.string.aa_desaturation_description,
                     value = "${pendingAaDesaturationLevel}%",
                     sliderValue = pendingAaDesaturationLevel!!.toFloat(),
                     valueFrom = 0f,
@@ -942,6 +1022,12 @@ class DarkModeFragment : Fragment(), SensorEventListener {
             addLocationGroup(items)
         }
 
+        // --- ILL+ calibration (shown once when either selector uses Car Signal) ---
+        if (pendingAppTheme == Settings.AppTheme.CAR_SIGNAL || pendingNightMode == Settings.NightMode.CAR_SIGNAL) {
+            items.add(SettingItem.CategoryHeader("carSignalCalibration", R.string.car_signal_calibration_title))
+            addCarSignalCalibration(items)
+        }
+
         settingsAdapter.submitList(items) {
             scrollState?.let { recyclerView.layoutManager?.onRestoreInstanceState(it) }
         }
@@ -958,6 +1044,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
         // Observe screen brightness changes so the threshold dialog/list show a live value
         TopwayCarState.registerListener(requireContext(), topwayListener)
         cachedBrightness = readBrightness()
+        cachedCarMode = readCarMode()
         val cr = requireContext().contentResolver
         cr.registerContentObserver(
             SystemSettings.System.getUriFor(SystemSettings.System.SCREEN_BRIGHTNESS),
@@ -969,6 +1056,11 @@ class DarkModeFragment : Fragment(), SensorEventListener {
                 false, brightnessObserver
             )
         }
+        cr.registerContentObserver(
+            SystemSettings.System.getUriFor("car_mode"),
+            false, carModeObserver
+        )
+        updateSettingsList()
     }
 
     override fun onPause() {
@@ -976,6 +1068,7 @@ class DarkModeFragment : Fragment(), SensorEventListener {
         sensorManager?.unregisterListener(this)
         TopwayCarState.unregisterListener(topwayListener)
         try { context?.contentResolver?.unregisterContentObserver(brightnessObserver) } catch (_: Exception) {}
+        try { context?.contentResolver?.unregisterContentObserver(carModeObserver) } catch (_: Exception) {}
         refreshHandler.removeCallbacks(refreshRunnable)
     }
 
@@ -993,6 +1086,13 @@ class DarkModeFragment : Fragment(), SensorEventListener {
         return try {
             SystemSettings.System.getInt(cr, SystemSettings.System.SCREEN_BRIGHTNESS)
                 .coerceIn(0, 255)
+        } catch (_: Exception) { -1 }
+    }
+
+    private fun readCarMode(): Int {
+        val ctx = context ?: return -1
+        return try {
+            SystemSettings.System.getInt(ctx.contentResolver, "car_mode")
         } catch (_: Exception) { -1 }
     }
 

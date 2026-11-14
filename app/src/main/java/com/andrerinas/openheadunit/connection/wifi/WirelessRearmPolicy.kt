@@ -2,6 +2,7 @@ package com.andrerinas.openheadunit.connection.wifi
 
 import com.andrerinas.openheadunit.connection.wifi.modes.helper.HelperStrategy
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeStrategy
+import com.andrerinas.openheadunit.utils.Settings
 
 /**
  * Whether a settings change has to re-arm the wireless launcher.
@@ -30,11 +31,31 @@ object WirelessRearmPolicy {
         /** The two that decide whether the Native servers start at all. */
         val externalBtZbtTransport: Boolean,
         val externalBtBlinkTransport: Boolean,
+        val externalBtZjSocketTransport: Boolean,
         val nativeAaIgnoreExternalBt: Boolean,
+        /** A saved relay overrides the switches above at the handshake's start. */
+        val esp32Relay: Boolean,
         /** Read once by the Helper launcher, and once per listener start. */
         val autoEnableHotspot: Boolean,
         val insecureAaRfcommListener: Boolean,
     )
 
     fun requiresRearm(before: Config, after: Config): Boolean = before != after
+
+    fun capture(settings: Settings, esp32Relay: Boolean): Config = Config(
+        wifiConnectionMode = settings.wifiConnectionMode,
+        helperConnectionStrategy = settings.helperConnectionStrategy,
+        nativeApStrategy = settings.nativeApStrategy,
+        bluetoothManagerServiceName = settings.bluetoothManagerServiceName,
+        wirelessSelected = settings.showsWifi(),
+        wifiDirectBand = settings.wifiDirectBand,
+        fiveGhzChannel = settings.fiveGhzChannel,
+        externalBtZbtTransport = settings.externalBtZbtTransport,
+        externalBtBlinkTransport = settings.externalBtBlinkTransport,
+        externalBtZjSocketTransport = settings.externalBtZjSocketTransport,
+        nativeAaIgnoreExternalBt = settings.nativeAaIgnoreExternalBt,
+        esp32Relay = esp32Relay,
+        autoEnableHotspot = settings.autoEnableHotspot,
+        insecureAaRfcommListener = settings.insecureAaRfcommListener
+    )
 }

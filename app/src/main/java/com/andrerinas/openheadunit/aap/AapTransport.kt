@@ -82,7 +82,8 @@ class AapTransport(
         private val onAaMediaMetadata: ((MediaPlayback.MediaMetaData, AaPresentationSession) -> Unit)? = null,
         private val onAaPlaybackStatus: ((MediaPlayback.MediaPlaybackStatus, AaPresentationSession) -> Unit)? = null,
         private val onAaPresentationClosed: ((AaPresentationSession) -> Unit)? = null,
-        private val externalSsl: AapSslContext? = null) {
+        private val externalSsl: AapSslContext? = null,
+        private val nightOverlayState: NightOverlayState? = null) {
 
     val ssl: AapSsl = externalSsl?.newSession() ?: AapSslContext(SingleKeyKeyManager(context))
     private val tlsWriter = AapTlsWriter(ssl, ::writeTlsFrame)
@@ -110,6 +111,19 @@ class AapTransport(
     // Only short resource publication runs under this lock; socket/TLS I/O and joins do not.
     private val lifecycleLock = Any()
     @Volatile private var closing = false
+    @Volatile private var projectionVideoFocusSuppressed = false
+    // Guarded by lifecycleLock. Starting the reader does not open the video service: the
+    // initial focus follows Config so UI startup cannot overtake video service negotiation.
+    private var videoSetupQueued = false
+    private var pendingVideoFocus: AapMessage? = null
+
+    internal fun setProjectionVideoFocusSuppressed(suppressed: Boolean) = synchronized(lifecycleLock) {
+        projectionVideoFocusSuppressed = suppressed
+        // A device overlay can arrive between an early gain and Setup. Do not replay that
+        // gain when the phone finally opens video; the caller sends the current loss state.
+        if (suppressed) pendingVideoFocus = null
+    }
+
     private var handshakeStarted = false
     private val handshakeFinished = java.util.concurrent.CountDownLatch(1)
     private val terminated = java.util.concurrent.CountDownLatch(1)
@@ -445,7 +459,11 @@ class AapTransport(
     private val focusCycleLever = FocusCycleLever()
 
     /** Takes the lever for one cycle. False when the other escalation already holds it. */
-    internal fun beginFocusCycle(): Boolean = focusCycleLever.tryClaim()
+    internal fun beginFocusCycle(): Boolean = synchronized(lifecycleLock) {
+        // A release/regain cycle needs a running video service. Before Setup, coalescing its
+        // release would leave ignoreNextStopRequest armed without ever sending that release.
+        videoSetupQueued && !closing && presentationSession.isActive && focusCycleLever.tryClaim()
+    }
 
     /**
      * Sends the first half of a keyframe cycle.
@@ -464,8 +482,12 @@ class AapTransport(
 
     /** Second half of an escalated focus cycle - see [WarmRelaunchKeyframePolicy.FOCUS_CYCLE_GAP_MS]. */
     private val focusCycleGainRunnable = Runnable {
-        AppLog.w("AapTransport: retaking video focus to complete the keyframe cycle")
-        send(VideoFocusEvent(gain = true, unsolicited = true))
+        if (projectionVideoFocusSuppressed) {
+            AppLog.i("AapTransport: skipping keyframe-cycle focus regain while projection focus is suppressed")
+        } else {
+            AppLog.w("AapTransport: retaking video focus to complete the keyframe cycle")
+            send(VideoFocusEvent(gain = true, unsolicited = true))
+        }
         endFocusCycle()
     }
 
@@ -506,6 +528,7 @@ class AapTransport(
      */
     @Synchronized
     private fun triggerFocusCycleRecovery(escalatable: Boolean, wireCorruption: Boolean) {
+        if (projectionVideoFocusSuppressed) return
         AppLog.w("AapTransport: Requesting recovery keyframe (unsolicited focus gain).")
         send(VideoFocusEvent(gain = true, unsolicited = true))
 
@@ -808,6 +831,7 @@ class AapTransport(
         val (cb, awaitHandshake, cleanEnd) = synchronized(lifecycleLock) {
             if (closing) return
             closing = true
+            pendingVideoFocus = null
             presentationSession.retire()
             retiringWorkers = listOfNotNull(pollThread, sendThread, videoThread)
             aapRead?.stop()
@@ -883,6 +907,10 @@ class AapTransport(
         }
     }
 
+    internal fun recordAnnouncedVideoCodec(codec: VideoDecoder.CodecType) {
+        aapVideo.recordAnnouncedCodec(codec)
+    }
+
     /**
      * Hands a video-channel message to the video thread, and answers whether it was picture.
      *
@@ -908,7 +936,8 @@ class AapTransport(
         // while video is queued; its eventual ACK still belongs to this message's original one.
         val ackSession = getSessionId(message.channel)
         val handler = videoHandler
-        if (handler == null) {
+        // Drop pre-discovery packets at receipt, not later after the worker observes a codec.
+        if (handler == null || aapVideo.announcedCodec == null) {
             if (acks) sendMediaAck(message.channel, ackSession)
             return isPayload
         }
@@ -1025,6 +1054,7 @@ class AapTransport(
 
     /** Display updates stop immediately; the protocol reader may still finish a graceful ByeBye. */
     internal fun retirePresentation() = synchronized(lifecycleLock) {
+        pendingVideoFocus = null
         presentationSession.retire()
         aapRead?.retirePresentation()
     }
@@ -1051,7 +1081,8 @@ class AapTransport(
             onAaMediaMetadata,
             onAaPlaybackStatus,
             onAaPresentationClosed,
-            presentationSession
+            presentationSession,
+            nightOverlayState
         )
         pollHandler?.sendEmptyMessage(MSG_POLL)
     }
@@ -1128,7 +1159,8 @@ class AapTransport(
             // The first two receive windows allow 2 s each; the last uses the remaining
             // budget. Partial frames retain bytes without extending this overall deadline.
             val versionDeadline = SystemClock.elapsedRealtime() + HANDSHAKE_TIMEOUT_MS
-            while (attempt < 3 && connection.isConnected) {
+            val versionRequests = HandshakeMessagePolicy.versionRequests(isUsb)
+            while (attempt < versionRequests && connection.isConnected) {
                 if (SystemClock.elapsedRealtime() >= versionDeadline) {
                     AppLog.e("Handshake: Version exchange timed out after $attempt attempt(s).")
                     return false
@@ -1149,7 +1181,7 @@ class AapTransport(
                     // endpoints (full-speed bulk endpoints can have an 8-byte packet size).
                     val packetSize = (connection as? AbstractUsbProjectionConnection)?.outMaxPacketSize ?: 0
                     if (ret < 0 && isUsb && connection.isConnected && version.size <= packetSize &&
-                        attempt < 3 && versionDeadline - SystemClock.elapsedRealtime() > 200) {
+                        attempt < versionRequests && versionDeadline - SystemClock.elapsedRealtime() > 200) {
                         SystemClock.sleep(200)
                         continue
                     }
@@ -1165,7 +1197,7 @@ class AapTransport(
                 // until the deadline expires.
                 // The last request waits out the whole budget: a USB dongle relaying over WiFi can
                 // answer after 6 s, and giving up there leaves its answers for the next attempt.
-                val recvDeadline = if (attempt < 3) minOf(versionDeadline, SystemClock.elapsedRealtime() + 2000)
+                val recvDeadline = if (attempt < versionRequests) minOf(versionDeadline, SystemClock.elapsedRealtime() + 2000)
                     else versionDeadline
                 while (SystemClock.elapsedRealtime() < recvDeadline) {
                     val frame = try {
@@ -1207,7 +1239,7 @@ class AapTransport(
                              "Waiting for VERSION_RESPONSE.")
                 }
                 if (received) break
-                AppLog.w("Handshake: No VERSION_RESPONSE within ${if (attempt < 3) "2s" else "the handshake budget"} (attempt $attempt), ret=$ret")
+                AppLog.w("Handshake: No VERSION_RESPONSE within ${if (attempt < versionRequests) "2s" else "the handshake budget"} (attempt $attempt), ret=$ret")
                 SystemClock.sleep(200)
             }
 
@@ -1329,15 +1361,61 @@ class AapTransport(
         // Screen/focus events can arrive while the handshake thread owns the connection. Do not
         // enqueue them for later replay or ask the TLS engine to wrap before AuthComplete.
         if (!tlsWriter.isReady) return
+        // Reader startup only permits negotiation; it does not prove a service is ready.
+        // Channel 0 (Control) handles handshake, discovery and channel open negotiation.
+        if (message.channel != Channel.ID_CTR && aapRead == null) {
+            AppLog.w("AapTransport: dropping message on channel ${message.channel} before read loop is active")
+            return
+        }
+        if (message.channel == Channel.ID_VID && message.type == Media.MsgType.MEDIA_MESSAGE_VIDEO_FOCUS_NOTIFICATION_VALUE) {
+            synchronized(lifecycleLock) {
+                if (closing || !presentationSession.isActive) return
+                if (projectionVideoFocusSuppressed && isVideoFocusGain(message)) return
+                if (!videoSetupQueued) {
+                    // Keep only the latest state, including loss. Replaying a list of early
+                    // gain/loss events could needlessly stop the stream as it first starts.
+                    pendingVideoFocus = AapMessage(message.channel, message.flags, message.type,
+                        message.dataOffset, message.size, message.data.copyOf(message.size))
+                } else {
+                    enqueueMessage(message)
+                }
+            }
+            return
+        }
+        enqueueMessage(message)
+    }
+
+    /**
+     * Queue Config and the latest early focus in one ordering boundary. Waiting for MediaStart
+     * or a decoded frame would be circular: the phone can wait for focus before sending video.
+     * This gate is for initial Setup only; a normal media Stop must not close it again.
+     */
+    internal fun sendVideoSetupResponse(message: AapMessage): Boolean = synchronized(lifecycleLock) {
+        if (closing || !presentationSession.isActive || !tlsWriter.isReady || aapRead == null) return false
+        if (!enqueueMessage(message)) return false
+        videoSetupQueued = true
+        val pending = pendingVideoFocus
+        pendingVideoFocus = null
+        if (pending != null && (!projectionVideoFocusSuppressed || !isVideoFocusGain(pending))) {
+            enqueueMessage(pending)
+        }
+        true
+    }
+
+    private fun isVideoFocusGain(message: AapMessage): Boolean =
+        message.parse(Media.VideoFocusNotification.newBuilder()).mode == Media.VideoFocusMode.VIDEO_FOCUS_PROJECTED
+
+    private fun enqueueMessage(message: AapMessage): Boolean {
         val handler = sendHandler
         if (handler == null) {
             AppLog.i("Cannot send message, handler is null (quitting?)")
+            return false
         } else {
             if (AppLog.LOG_VERBOSE) {
                 AppLog.v(message.toString())
             }
             val msg = handler.obtainMessage(MSG_SEND, 0, message.size, message.data)
-            handler.sendMessage(msg)
+            return handler.sendMessage(msg)
         }
     }
 

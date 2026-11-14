@@ -1,6 +1,9 @@
 package com.andrerinas.openheadunit.utils
 
+import com.andrerinas.openheadunit.connection.usb.UsbAutoStartPolicy
+import com.andrerinas.openheadunit.connection.usb.UsbPlugInPolicy
 import android.annotation.SuppressLint
+import com.andrerinas.openheadunit.app.ExternalPowerDisconnectPolicy
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
@@ -9,7 +12,13 @@ import android.hardware.usb.UsbDevice
 import android.location.Location
 import android.media.AudioManager
 import android.os.Build
+import com.andrerinas.openheadunit.aap.DimPolicy
 import com.andrerinas.openheadunit.input.KeyCode
+import com.andrerinas.openheadunit.main.FavoriteAppsPolicy
+import com.andrerinas.openheadunit.main.FavoriteTarget
+import com.andrerinas.openheadunit.main.HomePagesPolicy
+import com.andrerinas.openheadunit.main.HomeSurfaceOpacityPolicy
+import com.andrerinas.openheadunit.main.HomeWidgetsPolicy
 import com.andrerinas.openheadunit.input.MediaKeyRoutingPolicy
 import com.andrerinas.openheadunit.view.PerformanceOverlayField
 import com.andrerinas.openheadunit.view.PerformanceOverlayPolicy
@@ -54,6 +63,11 @@ class Settings(private val context: Context) {
     var isAdvancedSettingsActive: Boolean
         get() = prefs.getBoolean("advanced-settings-active", false)
         set(value) { prefs.edit().putBoolean("advanced-settings-active", value).apply() }
+
+    /** The settings rail folded to its icons. A view choice, so it saves at once. */
+    var settingsRailCollapsed: Boolean
+        get() = prefs.getBoolean("settings-rail-collapsed", false)
+        set(value) { prefs.edit().putBoolean("settings-rail-collapsed", value).apply() }
 
     var allowedDevices: Set<String>
         @Synchronized get() = prefs.getStringSet("allow-devices", null)?.toSet() ?: emptySet()
@@ -229,6 +243,10 @@ class Settings(private val context: Context) {
         get() = prefs.getInt("ui-scale-settings-percent", 100)
         set(value) { prefs.edit().putInt("ui-scale-settings-percent", value).apply() }
 
+    var uiScaleExitDialogPercent: Int
+        get() = prefs.getInt("ui-scale-exit-dialog-percent", 100).coerceIn(100, 150)
+        set(value) { prefs.edit().putInt("ui-scale-exit-dialog-percent", value.coerceIn(100, 150)).apply() }
+
     /**
      * The rate the microphone hardware is opened at when 16 kHz cannot be opened. Not what the phone
      * receives: that is always 16 kHz mono, because Android Auto validates the announced config and
@@ -306,6 +324,21 @@ class Settings(private val context: Context) {
         set(value) {
             prefs.edit().putInt("night-mode-threshold-brightness", value).apply()
         }
+
+    /**
+     * Inverts interpretation of Settings.System.car_mode for ILL+ mode.
+     * Default mapping: 0 = day, non-zero = night.
+     */
+    var carSignalInvert: Boolean
+        get() = prefs.getBoolean("car-signal-invert", false)
+        set(value) {
+            prefs.edit().putBoolean("car-signal-invert", value).apply()
+        }
+
+    fun resolveCarSignalNight(carMode: Int): Boolean {
+        val defaultNight = carMode != 0
+        return if (carSignalInvert) !defaultNight else defaultNight
+    }
 
     var keyCodes: MutableMap<Int, Int>
         get() {
@@ -427,11 +460,29 @@ class Settings(private val context: Context) {
             prefs.edit().putString("static-p2p-bssid", value).apply()
         }
 
-    var fakeSpeed: Boolean
-        get() = prefs.getBoolean("fake_speed", true)
-        set(value) {
-            prefs.edit().putBoolean("fake_speed", value).apply()
-        }
+    /**
+     * Restart WiFi by itself when the WiFi Direct stack wedges, through root or local ADB. Off by
+     * default: it switches WiFi off for every app on the unit, so it is the user's call. See
+     * [com.andrerinas.openheadunit.connection.wifi.direct.P2pStackWedgePolicy].
+     */
+    var autoRestartWifiWhenP2pStuck: Boolean
+        get() = prefs.getBoolean("auto-restart-wifi-p2p-stuck", false)
+        set(value) = prefs.edit().putBoolean("auto-restart-wifi-p2p-stuck", value).apply()
+
+    /**
+     * Whether root was granted when the user switched [autoRestartWifiWhenP2pStuck] on. A fresh
+     * process cannot know this until it opens a shell, and opening one raises the superuser prompt
+     * when there is no saved grant, so a restart only asks for root when this says the user already
+     * answered yes. Otherwise no prompt ever appears unprompted, at launch or on the road.
+     */
+    var wifiRestartRootGranted: Boolean
+        get() = prefs.getBoolean("wifi-restart-root-granted", false)
+        set(value) = prefs.edit().putBoolean("wifi-restart-root-granted", value).apply()
+
+    /** Whether a real local ADB command ran when the switch was turned on. Automatic restarts need it. */
+    var wifiRestartAdbVerified: Boolean
+        get() = prefs.getBoolean("wifi-restart-adb-verified", false)
+        set(value) = prefs.edit().putBoolean("wifi-restart-adb-verified", value).apply()
 
     var gestureHintShown: Boolean
         get() = prefs.getBoolean("gesture_hint_shown", false)
@@ -515,6 +566,75 @@ class Settings(private val context: Context) {
             return FullscreenMode.fromInt(value) ?: FullscreenMode.IMMERSIVE
         }
         set(value) { prefs.edit().putInt("fullscreen-mode", value.value).apply() }
+
+    var leftTwoFingerGesture: GestureAction
+        get() = GestureAction.fromInt(prefs.getInt("left-two-finger-gesture", GestureAction.EXIT_DIALOG.value))
+            ?: GestureAction.EXIT_DIALOG
+        set(value) { prefs.edit().putInt("left-two-finger-gesture", value.value).apply() }
+
+    var rightTwoFingerGesture: GestureAction
+        get() = GestureAction.fromInt(prefs.getInt("right-two-finger-gesture", GestureAction.TOGGLE_FULLSCREEN.value))
+            ?: GestureAction.TOGGLE_FULLSCREEN
+        set(value) { prefs.edit().putInt("right-two-finger-gesture", value.value).apply() }
+
+    var longPressTwoFingerGesture: GestureAction
+        get() = GestureAction.fromInt(prefs.getInt("long-press-two-finger-gesture", GestureAction.DISABLED.value))
+            ?: GestureAction.DISABLED
+        set(value) { prefs.edit().putInt("long-press-two-finger-gesture", value.value).apply() }
+
+    var leftTapTwoFingerGesture: GestureAction
+        get() = GestureAction.fromInt(prefs.getInt("left-tap-two-finger-gesture", GestureAction.DIM_SCREEN.value))
+            ?: GestureAction.DIM_SCREEN
+        set(value) { prefs.edit().putInt("left-tap-two-finger-gesture", value.value).apply() }
+
+    var rightTapTwoFingerGesture: GestureAction
+        get() = GestureAction.fromInt(prefs.getInt("right-tap-two-finger-gesture", GestureAction.NIGHT_OVERLAY.value))
+            ?: GestureAction.NIGHT_OVERLAY
+        set(value) { prefs.edit().putInt("right-tap-two-finger-gesture", value.value).apply() }
+
+    var downTwoFingerGesture: GestureAction
+        get() = GestureAction.fromInt(prefs.getInt("down-two-finger-gesture", GestureAction.DISABLED.value))
+            ?: GestureAction.DISABLED
+        set(value) { prefs.edit().putInt("down-two-finger-gesture", value.value).apply() }
+
+    var gestureEdgeZone: GestureEdgeZone
+        get() = GestureEdgeZone.fromInt(prefs.getInt("gesture-edge-zone", GestureEdgeZone.NORMAL.value))
+            ?: GestureEdgeZone.NORMAL
+        set(value) { prefs.edit().putInt("gesture-edge-zone", value.value).apply() }
+
+    /** Removes the stored values so the defaults stay live. */
+    fun resetGestureSettings() {
+        prefs.edit().apply {
+            for (key in GESTURE_KEYS) remove(key)
+        }.apply()
+    }
+
+    var dimOpacityPercent: Int
+        get() = prefs.getInt("dim-opacity-percent", DimPolicy.DEFAULT_PERCENT)
+            .takeIf { it in DimPolicy.MIN_PERCENT..DimPolicy.MAX_PERCENT } ?: DimPolicy.DEFAULT_PERCENT
+        set(value) { prefs.edit().putInt("dim-opacity-percent", value).apply() }
+
+    var nightOverlayTextSize: NightOverlayTextSize
+        get() = NightOverlayTextSize.fromInt(prefs.getInt("night-overlay-text-size", NightOverlayTextSize.NORMAL.value))
+            ?: NightOverlayTextSize.NORMAL
+        set(value) { prefs.edit().putInt("night-overlay-text-size", value.value).apply() }
+
+    var nightOverlayShowClock: Boolean
+        get() = prefs.getBoolean("night-overlay-show-clock", true)
+        set(value) { prefs.edit().putBoolean("night-overlay-show-clock", value).apply() }
+
+    var nightOverlayShowNavigation: Boolean
+        get() = prefs.getBoolean("night-overlay-show-navigation", true)
+        set(value) { prefs.edit().putBoolean("night-overlay-show-navigation", value).apply() }
+
+    var nightOverlayShowTrack: Boolean
+        get() = prefs.getBoolean("night-overlay-show-track", true)
+        set(value) { prefs.edit().putBoolean("night-overlay-show-track", value).apply() }
+
+    var nightOverlayBackground: NightOverlayBackground
+        get() = NightOverlayBackground.fromInt(prefs.getInt("night-overlay-background", NightOverlayBackground.BLACK.value))
+            ?: NightOverlayBackground.BLACK
+        set(value) { prefs.edit().putInt("night-overlay-background", value.value).apply() }
 
     @Deprecated("Use fullscreenMode instead")
     var startInFullscreenMode: Boolean
@@ -600,7 +720,29 @@ class Settings(private val context: Context) {
             prefs.edit().putInt("wifi-direct-band", migrated).apply()
             return migrated
         }
-        set(value) = prefs.edit().putInt("wifi-direct-band", value).apply()
+        set(value) {
+            // A new choice is a new question: the remembered refusal below answered the old one.
+            prefs.edit()
+                .putInt("wifi-direct-band", value)
+                .remove(KEY_WIFI_DIRECT_BANDED_REFUSED_ON)
+                .apply()
+        }
+
+    /**
+     * The build fingerprint on which this unit refused every banded Native AA group request and
+     * then hosted the no-band group, or null. While it matches the running build, AUTO skips the
+     * banded ladder. See
+     * [com.andrerinas.openheadunit.connection.wifi.direct.NativeGroupBandPolicy.skipsBandedRequest].
+     */
+    var wifiDirectBandedRefusedOn: String?
+        get() = prefs.getString(KEY_WIFI_DIRECT_BANDED_REFUSED_ON, null)
+        set(value) {
+            val editor = prefs.edit()
+            if (value.isNullOrEmpty()) editor.remove(KEY_WIFI_DIRECT_BANDED_REFUSED_ON)
+            else editor.putString(KEY_WIFI_DIRECT_BANDED_REFUSED_ON, value)
+            // commit(), not apply(): written once per firmware, and a force-stop must not lose it.
+            editor.commit()
+        }
 
     /**
      * Which 5 GHz channel to ask for, on whichever transport is hosting the network.
@@ -972,6 +1114,11 @@ class Settings(private val context: Context) {
         get() = prefs.getInt("debug-video-feed-hold-ms", 0)
         set(value) { prefs.edit().putInt("debug-video-feed-hold-ms", value.coerceIn(0, 250)).apply() }
 
+    /** One-shot: the next USB bulk read is discarded as failed. Set only by the automation receiver. */
+    var debugUsbReadFault: Boolean
+        get() = prefs.getBoolean("debug-usb-read-fault", false)
+        set(value) { prefs.edit().putBoolean("debug-usb-read-fault", value).apply() }
+
     /** One in this many of the targeted messages is faulted. See [debugVideoFaultInjection]. */
     var debugVideoFaultRate: Int
         get() = prefs.getInt("debug-video-fault-rate", VideoFaultInjector.DEFAULT_RATE)
@@ -1287,6 +1434,11 @@ class Settings(private val context: Context) {
         get() = prefs.getInt("audio-queue-capacity", 50)
         set(value) { prefs.edit().putInt("audio-queue-capacity", value).apply() }
 
+    var audioMatchingMode: com.andrerinas.openheadunit.decoder.audio.AudioTimeCorrectionMode
+        get() = com.andrerinas.openheadunit.decoder.audio.AudioTimeCorrectionMode.fromPreference(
+            prefs.getString("audio-matching-mode", null))
+        set(value) { prefs.edit().putString("audio-matching-mode", value.preferenceValue).apply() }
+
     var useAacAudio: Boolean
         get() = prefs.getBoolean("use-aac-audio", false)
         set(value) { prefs.edit().putBoolean("use-aac-audio", value).apply() }
@@ -1333,6 +1485,11 @@ class Settings(private val context: Context) {
         get() = prefs.getBoolean("auto-start-on-boot", false)
         set(value) { prefs.edit().putBoolean("auto-start-on-boot", value).apply() }
 
+    /** With [autoStartOnBoot], start only the service and leave the screen to the phone connecting. */
+    var autoStartOnBootInBackground: Boolean
+        get() = prefs.getBoolean("auto-start-on-boot-in-background", false)
+        set(value) { prefs.edit().putBoolean("auto-start-on-boot-in-background", value).apply() }
+
     var autoStartOnScreenOn: Boolean
         get() = prefs.getBoolean("auto-start-on-screen-on", false)
         set(value) { prefs.edit().putBoolean("auto-start-on-screen-on", value).apply() }
@@ -1348,6 +1505,18 @@ class Settings(private val context: Context) {
     var listenForUsbDevices: Boolean
         get() = prefs.getBoolean("listen-for-usb-devices", true)
         set(value) { prefs.edit().putBoolean("listen-for-usb-devices", value).apply() }
+
+    /** "Connect when plugged in": whether a plug-in switches the phone. Off, the plug-in opens the app. */
+    var usbConnectOnPlugIn: Boolean
+        get() = prefs.getBoolean(KEY_USB_CONNECT_ON_PLUG_IN, UsbPlugInPolicy.DEFAULT_CONNECT_ON_PLUG_IN)
+        set(value) { prefs.edit().putBoolean(KEY_USB_CONNECT_ON_PLUG_IN, value).apply() }
+
+    /** [autoStartOnUsb] as the automatic USB paths read it; the stored value and its mirror stay raw. */
+    val effectiveAutoStartOnUsb: Boolean
+        get() = UsbAutoStartPolicy.effective(autoStartOnUsb, usbConnectOnPlugIn, listenForUsbDevices)
+
+    val effectiveConnectOnPlugIn: Boolean
+        get() = UsbPlugInPolicy.connectsOnPlugIn(usbConnectOnPlugIn, listenForUsbDevices)
 
     var usbBlacklist: Set<String>
         @Synchronized get() = prefs.getStringSet(KEY_USB_BLACKLIST, null)?.toSet() ?: emptySet()
@@ -1504,6 +1673,20 @@ class Settings(private val context: Context) {
         get() = prefs.getInt("auto-disconnect-bt-delay-seconds", 5)
         set(value) { prefs.edit().putInt("auto-disconnect-bt-delay-seconds", value).apply() }
 
+    /** Ends the session when external power is lost; see ExternalPowerDisconnectPolicy. */
+    var externalPowerDisconnect: Boolean
+        get() = prefs.getBoolean("external-power-disconnect", false)
+        set(value) { prefs.edit().putBoolean("external-power-disconnect", value).apply() }
+
+    var externalPowerDisconnectDelaySeconds: Int
+        get() = prefs.getInt("external-power-disconnect-delay-seconds", ExternalPowerDisconnectPolicy.DEFAULT_DELAY_SECONDS)
+        set(value) { prefs.edit().putInt("external-power-disconnect-delay-seconds", value).apply() }
+
+    /** Also turns the screen off after the disconnect; needs the force-lock device admin grant. */
+    var externalPowerScreenOff: Boolean
+        get() = prefs.getBoolean("external-power-screen-off", false)
+        set(value) { prefs.edit().putBoolean("external-power-screen-off", value).apply() }
+
     var appLanguage: String
         get() = prefs.getString("app-language", "")!!
         set(value) { prefs.edit().putString("app-language", value).apply() }
@@ -1569,10 +1752,6 @@ class Settings(private val context: Context) {
         get() = prefs.getInt("custom-wifi-button-color", 0)
         set(value) { prefs.edit().putInt("custom-wifi-button-color", value).apply() }
 
-    var customSettingsButtonColor: Int
-        get() = prefs.getInt("custom-settings-button-color", 0)
-        set(value) { prefs.edit().putInt("custom-settings-button-color", value).apply() }
-
     // Custom button scaling percentage for Home screen (default = 100%, valid range 60..120)
     var homeButtonScalePercent: Int
         get() {
@@ -1583,6 +1762,59 @@ class Settings(private val context: Context) {
             val valid = if (value in 60..120) value else 100
             prefs.edit().putInt("home-button-scale-percent", valid).apply()
         }
+
+    /** What each favorite slot holds, in slot order. See [FavoriteAppsPolicy]. */
+    var homeFavoriteApps: List<FavoriteTarget>
+        get() = FavoriteAppsPolicy.decode(prefs.getString("home-favorite-apps", "") ?: "")
+        set(value) { prefs.edit().putString("home-favorite-apps", FavoriteAppsPolicy.encode(value)).apply() }
+
+    /** The one-time hint on the launcher home that a touch and hold on an empty spot adds pages. */
+    var homePagesHintShown: Boolean
+        get() = prefs.getBoolean("home-pages-hint-shown", false)
+        set(value) { prefs.edit().putBoolean("home-pages-hint-shown", value).apply() }
+
+    /** The favorite apps on the launcher home; off, they are hidden but kept. */
+    var showHomeFavoriteApps: Boolean
+        get() = prefs.getBoolean("show-home-favorite-apps", true)
+        set(value) { prefs.edit().putBoolean("show-home-favorite-apps", value).apply() }
+
+    /** The widgets and their pages on the launcher home; off, they are hidden but kept. Until it is
+     *  first saved it follows the favorites switch, which used to control both. */
+    var showHomeWidgets: Boolean
+        get() = prefs.getBoolean("show-home-widgets", showHomeFavoriteApps)
+        set(value) { prefs.edit().putBoolean("show-home-widgets", value).apply() }
+
+    /** How opaque the home's panels and tiles are, so a background image can show through. */
+    var homeSurfaceOpacityPercent: Int
+        get() = HomeSurfaceOpacityPolicy.clamp(prefs.getInt("home-surface-opacity-percent", HomeSurfaceOpacityPolicy.DEFAULT))
+        set(value) { prefs.edit().putInt("home-surface-opacity-percent", HomeSurfaceOpacityPolicy.clamp(value)).apply() }
+
+    /** Date and time on the home screen. Off by default: the driver asks for them. */
+    var showHomeClock: Boolean
+        get() = prefs.getBoolean("show-home-clock", false)
+        set(value) { prefs.edit().putBoolean("show-home-clock", value).apply() }
+
+    /** The speed this unit's GPS reports, on the home screen. Off by default, and it needs the
+     *  location permission. */
+    var showHomeSpeed: Boolean
+        get() = prefs.getBoolean("show-home-speed", false)
+        set(value) { prefs.edit().putBoolean("show-home-speed", value).apply() }
+
+    /** The widgets shown under the main button, in order. See [HomeWidgetsPolicy]. */
+    var homeWidgets: List<Int>
+        get() = HomeWidgetsPolicy.decode(prefs.getString("home-widgets", "") ?: "")
+        set(value) { prefs.edit().putString("home-widgets", HomeWidgetsPolicy.encode(value)).apply() }
+
+    /** The widget pages the driver added after the main one, each with its widgets in order.
+     *  See [HomePagesPolicy]. */
+    var homeWidgetPages: List<List<Int>>
+        get() = HomePagesPolicy.decode(prefs.getString("home-widget-pages", "") ?: "")
+        set(value) { prefs.edit().putString("home-widget-pages", HomePagesPolicy.encode(value)).apply() }
+
+    /** The app widget host every bound widget names. 0 until the first widget is added. */
+    var homeWidgetHostId: Int
+        get() = prefs.getInt("home-widget-host-id", 0)
+        set(value) { prefs.edit().putInt("home-widget-host-id", value).apply() }
 
     @SuppressLint("ApplySharedPref")
     fun commit() {
@@ -1596,6 +1828,7 @@ class Settings(private val context: Context) {
             syncAutoStartOnBootToDeviceStorage(context, false)
             syncAutoStartOnScreenOnToDeviceStorage(context, false)
             syncAutoStartOnUsbToDeviceStorage(context, false)
+            syncUsbConnectOnPlugInToDeviceStorage(context, UsbPlugInPolicy.DEFAULT_CONNECT_ON_PLUG_IN)
             syncAutoStartOnWifiToDeviceStorage(context, false)
             syncListenForUsbDevicesToDeviceStorage(context, true)
             syncAutoStartBtMacToDeviceStorage(context, "")
@@ -1788,6 +2021,15 @@ class Settings(private val context: Context) {
     companion object {
         const val PREFS_NAME = "settings"
 
+        private val GESTURE_KEYS = listOf(
+            "left-two-finger-gesture", "right-two-finger-gesture", "long-press-two-finger-gesture",
+            "left-tap-two-finger-gesture", "right-tap-two-finger-gesture", "down-two-finger-gesture",
+            "gesture-edge-zone",
+            "dim-opacity-percent", "night-overlay-text-size",
+            "night-overlay-show-clock", "night-overlay-show-navigation", "night-overlay-show-track",
+            "night-overlay-background"
+        )
+
         const val CONNECTION_TYPE_WIFI = "wifi"
         const val CONNECTION_TYPE_USB = "usb"
         const val CONNECTION_TYPE_NEARBY = "nearby"
@@ -1808,6 +2050,7 @@ class Settings(private val context: Context) {
         const val KEY_ASSISTANT_VOLUME_OFFSET = "assistant-volume-offset"
         const val KEY_NAVIGATION_VOLUME_OFFSET = "navigation-volume-offset"
         const val KEY_ENABLE_CAR_LAUNCHER = "enable-car-launcher"
+        const val KEY_WIFI_DIRECT_BANDED_REFUSED_ON = "wifi-direct-banded-refused-on"
 
         const val AUTO_CONNECT_LAST_SESSION = "last-session"
         const val AUTO_CONNECT_SELF_MODE = "self-mode"
@@ -2004,6 +2247,29 @@ class Settings(private val context: Context) {
             }
         }
 
+        private const val KEY_USB_CONNECT_ON_PLUG_IN = "usb-connect-on-plug-in"
+
+        /** Reads usb-connect-on-plug-in like [isAutoStartOnUsbEnabled]; safe during locked boot. */
+        fun isUsbConnectOnPlugInEnabled(context: Context): Boolean {
+            val prefs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val deviceContext = context.createDeviceProtectedStorageContext()
+                deviceContext.getSharedPreferences(DEVICE_PREFS_NAME, Context.MODE_PRIVATE)
+            } else {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            }
+            return prefs.getBoolean(KEY_USB_CONNECT_ON_PLUG_IN, UsbPlugInPolicy.DEFAULT_CONNECT_ON_PLUG_IN)
+        }
+
+        fun syncUsbConnectOnPlugInToDeviceStorage(context: Context, enabled: Boolean) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val deviceContext = context.createDeviceProtectedStorageContext()
+                deviceContext.getSharedPreferences(DEVICE_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_USB_CONNECT_ON_PLUG_IN, enabled)
+                    .apply()
+            }
+        }
+
         private const val KEY_AUTO_START_ON_WIFI = "auto-start-on-wifi"
         private const val KEY_AUTO_START_WIFI_SSID = "auto-start-wifi-ssid"
 
@@ -2195,6 +2461,52 @@ class Settings(private val context: Context) {
 
         companion object {
             private val map = values().associateBy(FullscreenMode::value)
+            fun fromInt(value: Int) = map[value]
+        }
+    }
+
+    enum class GestureAction(val value: Int) {
+        DISABLED(0),
+        EXIT_DIALOG(1),
+        TOGGLE_FULLSCREEN(2),
+        NIGHT_OVERLAY(3),
+        DIM_SCREEN(4);
+
+        companion object {
+            private val map = values().associateBy(GestureAction::value)
+            fun fromInt(value: Int) = map[value]
+        }
+    }
+
+    /** Width of the zone at each side where a two-finger gesture may start. */
+    enum class GestureEdgeZone(val value: Int, val dp: Float) {
+        NARROW(0, 48f),
+        NORMAL(1, 64f),
+        WIDE(2, 96f);
+
+        companion object {
+            private val map = values().associateBy(GestureEdgeZone::value)
+            fun fromInt(value: Int) = map[value]
+        }
+    }
+
+    enum class NightOverlayTextSize(val value: Int) {
+        SMALL(0),
+        NORMAL(1),
+        LARGE(2);
+
+        companion object {
+            private val map = values().associateBy(NightOverlayTextSize::value)
+            fun fromInt(value: Int) = map[value]
+        }
+    }
+
+    enum class NightOverlayBackground(val value: Int) {
+        BLACK(0),
+        DARK_GRAY(1);
+
+        companion object {
+            private val map = values().associateBy(NightOverlayBackground::value)
             fun fromInt(value: Int) = map[value]
         }
     }
@@ -2404,6 +2716,10 @@ class Settings(private val context: Context) {
     var connectionIssueWifiDirectCycledAtEpochMs: Long
         get() = prefs.getLong("connection-issue-p2p-cycled", 0L)
         set(value) = prefs.edit().putLong("connection-issue-p2p-cycled", value).apply()
+
+    var connectionIssueWifiDirectStuckAtEpochMs: Long
+        get() = prefs.getLong("connection-issue-p2p-stuck", 0L)
+        set(value) = prefs.edit().putLong("connection-issue-p2p-stuck", value).apply()
 
     /** This unit's WiFi was off and this Android would not let the app switch it on. */
     var connectionIssueWifiRadioOffAtEpochMs: Long
@@ -2633,6 +2949,12 @@ class Settings(private val context: Context) {
     var dfmPowerSavingTime: Int
         get() = prefs.getInt("dfm-power-saving-time", 0)
         set(value) = prefs.edit().putInt("dfm-power-saving-time", value).apply()
+
+    // Carry the Native AA handshake over the ZJ daemon's Unix socket. Off by default: the app also
+    // takes this route unasked when the socket accepts a connect.
+    var externalBtZjSocketTransport: Boolean
+        get() = prefs.getBoolean("external-bt-zj-socket-transport", false)
+        set(value) = prefs.edit().putBoolean("external-bt-zj-socket-transport", value).apply()
 
 }
 

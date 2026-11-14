@@ -35,6 +35,7 @@ import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.aap.AapProjectionActivity
 import com.andrerinas.openheadunit.aap.AapService
 import com.andrerinas.openheadunit.aap.NativeTransport
+import com.andrerinas.openheadunit.aap.ProjectionWatchdogPolicy
 import com.andrerinas.openheadunit.app.BaseActivity
 import com.andrerinas.openheadunit.app.BtAutoStartRearmPolicy
 import com.andrerinas.openheadunit.connection.CommManager
@@ -43,9 +44,12 @@ import com.andrerinas.openheadunit.connection.ConnectionNetworkDetailPolicy
 import com.andrerinas.openheadunit.connection.ConnectionStage
 import com.andrerinas.openheadunit.connection.ConnectionStageTracker
 import com.andrerinas.openheadunit.connection.PhoneExitQuietPolicy
+import com.andrerinas.openheadunit.utils.ActivityState
 import com.andrerinas.openheadunit.utils.AppLog
+import com.andrerinas.openheadunit.utils.ScreenPower
 import com.andrerinas.openheadunit.utils.AppPermissions
 import com.andrerinas.openheadunit.utils.CarLauncherManager
+import com.andrerinas.openheadunit.utils.OnboardingLauncherPolicy
 import com.andrerinas.openheadunit.utils.ConnectionIssue
 import com.andrerinas.openheadunit.utils.ConnectionIssues
 import android.content.res.Configuration
@@ -54,9 +58,10 @@ import android.os.SystemClock
 import com.andrerinas.openheadunit.connection.wifi.WifiLauncherMode
 import com.andrerinas.openheadunit.utils.SystemUI
 import com.andrerinas.openheadunit.utils.ToastUtils
-import com.bumptech.glide.Glide
 import com.bumptech.glide.request.target.CustomTarget
 import com.bumptech.glide.request.transition.Transition
+import com.andrerinas.openheadunit.utils.WifiStackRecovery
+import com.andrerinas.openheadunit.utils.OemAppManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
@@ -148,6 +153,7 @@ class MainActivity : BaseActivity() {
         requestedOrientation = Settings(this).screenOrientation.androidOrientation
         super.onCreate(savedInstanceState)
 
+        applyTurnScreenOn(intent)
         logLaunchSource()
         clearBootLoopGuardIfOpenedByHand()
 
@@ -215,7 +221,15 @@ class MainActivity : BaseActivity() {
         // Sync UsbAttachedActivity and CarLauncher component states with settings.
         lifecycleScope.launch(Dispatchers.IO) {
             Settings.setUsbAttachedActivityEnabled(applicationContext, appSettings.listenForUsbDevices)
-            CarLauncherManager.syncWithSettings(applicationContext, appSettings.enableCarLauncher)
+            val launcherStored = appSettings.enableCarLauncher
+            val held = CarLauncherManager.isDefaultLauncher(applicationContext)
+            if (OnboardingLauncherPolicy.syncsAlias(launcherStored, held)) {
+                CarLauncherManager.syncWithSettings(applicationContext, launcherStored)
+            } else {
+                // A granted home role starts this screen and clears the one that asked, before it can store the mode.
+                appSettings.enableCarLauncher = OnboardingLauncherPolicy.launcherModeOnOpen(launcherStored, held)
+                AppLog.i("MainActivity: the app is the home app with launcher mode not stored yet, storing car launcher mode")
+            }
         }
 
         // Start main service immediately to handle connections and wireless server
@@ -382,25 +396,30 @@ class MainActivity : BaseActivity() {
     private fun cancelAutoConnect() {
         if (!autoConnectInProgress) return
         AppLog.i("Auto-connect: cancelled by user")
-        // disconnect() handles all states including the Connecting state where
-        // ACTION_DISCONNECT in AapService used to be a no-op. Setting state to
-        // Disconnected here also feeds the observer, but we end the UI
-        // immediately rather than waiting for the round-trip.
-        App.provide(this).commManager.disconnect()
+        // Keep Exit ordering in the service: revoke any retained WPP lease before
+        // publishing Disconnected. The overlay can finish without waiting for teardown.
+        ContextCompat.startForegroundService(this, Intent(this, AapService::class.java).apply {
+            action = AapService.ACTION_DISCONNECT
+        })
         endAutoConnect(success = false)
     }
 
     /**
-     * The pill's X: ends the attempt this activity may be tracking, then has the service stop the
-     * stack and hold it down. [cancelAutoConnect] alone cannot reach the pre-handshake stages,
-     * which are the ones the pill spends most of its life showing.
+     * The pill's X, and the new home's Cancel that took the pill's place there: ends the attempt
+     * this activity may be tracking, then has the service stop the stack and hold it down.
+     * [cancelAutoConnect] alone cannot reach the pre-handshake stages, which are the ones the pill
+     * spends most of its life showing.
      */
-    private fun cancelBringUp() {
-        AppLog.i("MainActivity: status pill X pressed, stopping the bring-up")
+    fun cancelBringUp(source: String = "status pill X") {
+        AppLog.i("MainActivity: $source pressed, stopping the bring-up")
         // Read before the disconnect below, which drops the connection the service would ask.
         val stage = ConnectionStageTracker.stage.value
         val usbAttempt = App.provide(this).commManager.isUsbSession ||
             stage == ConnectionStage.USB_ATTACHED || stage == ConnectionStage.USB_SWITCHING
+        // The home's own auto-connect countdown lives in HomeFragment, not here. The countdown
+        // only runs while the home's view is up, so the home in the nav host is the one to tell.
+        supportFragmentManager.findFragmentById(R.id.main_content)?.childFragmentManager?.fragments
+            ?.filterIsInstance<HomeFragment>()?.forEach { it.stopAutoConnectCountdown() }
         cancelAutoConnect()
         ContextCompat.startForegroundService(this, Intent(this, AapService::class.java).apply {
             action = AapService.ACTION_CANCEL_WIRELESS
@@ -530,22 +549,46 @@ class MainActivity : BaseActivity() {
 
     private fun showAutoConnectPill() {
         val pill = findViewById<View>(R.id.auto_connect_pill) ?: return
-        val pillText = findViewById<TextView>(R.id.auto_connect_pill_text)
-        pillText?.text = autoConnectStatusText ?: getString(R.string.android_auto_starting)
-        if (pill.visibility == View.VISIBLE) return
+        val stage = ConnectionStageTracker.stage.value
+        val title = applyPillTitle(stage)
+        if (pill.visibility == View.VISIBLE) {
+            // An attempt that starts while the pill only waited turns the step back into the
+            // second line; nothing else would bring it back until the next step.
+            applyStageText(stage.takeIf { title != StatusPillPolicy.Title.STEP }, animate = true)
+            return
+        }
 
         // After the guard, so a pill that is merely changing step still gets the crossfade below.
         // Reading the tracker here is what restores the step line after an activity recreate.
-        applyStageText(ConnectionStageTracker.stage.value, animate = false)
+        applyStageText(stage.takeIf { title != StatusPillPolicy.Title.STEP }, animate = false)
         applyNetworkText(ConnectionStageTracker.network.value, animate = false)
         pill.visibility = View.VISIBLE
-        pill.bringToFront()
+        // The pill lives in the notice stack, so the stack is what has to come up.
+        findViewById<View>(R.id.status_notices)?.bringToFront()
         // If the splash overlay is still showing, keep it on top of the pill until the splash finishes
         findViewById<View>(R.id.splash_overlay)?.let { splash ->
             if (splash.visibility == View.VISIBLE) {
                 splash.bringToFront()
             }
         }
+    }
+
+    /**
+     * The pill's first line and its spinner. A stack that only waits for the phone shows the step
+     * there, without the spinner, so the pill does not claim a start that is not happening (#1147).
+     */
+    private fun applyPillTitle(stage: ConnectionStage?): StatusPillPolicy.Title {
+        val title = stage?.let {
+            StatusPillPolicy.title(it, autoConnectInProgress, hasCustomText = autoConnectStatusText != null)
+        } ?: StatusPillPolicy.Title.STARTING
+        findViewById<TextView>(R.id.auto_connect_pill_text)?.text = when (title) {
+            StatusPillPolicy.Title.CUSTOM -> autoConnectStatusText
+            StatusPillPolicy.Title.STEP -> stage?.let { getString(it.label) }
+            StatusPillPolicy.Title.STARTING -> getString(R.string.android_auto_starting)
+        }
+        findViewById<View>(R.id.auto_connect_pill_spinner)?.visibility =
+            if (title == StatusPillPolicy.Title.STEP) View.GONE else View.VISIBLE
+        return title
     }
 
     private fun hideAutoConnectPill() {
@@ -564,9 +607,27 @@ class MainActivity : BaseActivity() {
                 ConnectionStageTracker.stage.collect { renderStagePill(it) }
             }
         }
+        // It does not move the tracker, so the pill has to be asked again when it changes.
+        viewModel.homeShowsBringUp.observe(this) { renderStagePill(ConnectionStageTracker.stage.value) }
+        // Nor does a session going live or ending: the tracker can hold the same step across both.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                App.provide(this@MainActivity).commManager.connectionState.collect {
+                    renderStagePill(ConnectionStageTracker.stage.value)
+                }
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 ConnectionStageTracker.network.collect { renderNetworkLine(it) }
+            }
+        }
+        // The session coming up does not move the tracker, so the pill has to be asked again then.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                App.provide(this@MainActivity).commManager.connectionState.collect {
+                    renderStagePill(ConnectionStageTracker.stage.value)
+                }
             }
         }
     }
@@ -618,9 +679,18 @@ class MainActivity : BaseActivity() {
         val now = SystemClock.elapsedRealtime()
         val phoneLeftQuiet =
             PhoneExitQuietPolicy.suppressesPill(ConnectionStageTracker.phoneLeftAtMs, now)
+        val homeTellsIt = viewModel.homeShowsBringUp.value == true
         // PILL_THEN_OVERLAY hands the screen to the overlay part-way through an attempt.
-        // Re-raising the pill under it would undo that promotion.
-        val shown = if (stage == null || overlayOwnsScreen() || phoneLeftQuiet) null else stage
+        // Re-raising the pill under it would undo that promotion. A live session keeps the tracker
+        // on its last step until it ends, and the home seen during one says so already.
+        val withheld = StatusPillPolicy.withheld(
+            stage = stage,
+            sessionLive = ProjectionWatchdogPolicy.isSessionLive(App.provide(this).commManager.connectionState.value),
+            overlayOwnsScreen = overlayOwnsScreen(),
+            phoneLeftQuiet = phoneLeftQuiet,
+            homeTellsIt = homeTellsIt,
+        )
+        val shown = StatusPillPolicy.shown(stage, withheld)
         // What the user is actually being told, which no other line records. A reporter's
         // screenshot and their log can then be read against each other. A step the overlay hides
         // is still named: without that, a session where an auto-connect happened to be in flight
@@ -630,9 +700,13 @@ class MainActivity : BaseActivity() {
             renderedStage = shown
             val step = when {
                 shown != null -> shown.name
-                stage != null && phoneLeftQuiet -> "${stage.name} (not shown, the phone ended the session)"
-                stage != null -> "${stage.name} (not shown, the overlay owns the screen)"
-                else -> "hidden"
+                stage == null -> "hidden"
+                else -> "${stage.name} (not shown, " + when (withheld) {
+                    StatusPillPolicy.Withheld.SESSION_LIVE -> "the session is live"
+                    StatusPillPolicy.Withheld.PHONE_LEFT -> "the phone ended the session"
+                    StatusPillPolicy.Withheld.HOME_TELLS_IT -> "the home's main button tells it"
+                    else -> "the overlay owns the screen"
+                } + ")"
             }
             AppLog.i("MainActivity: status pill step: $step")
         }
@@ -650,7 +724,9 @@ class MainActivity : BaseActivity() {
             hideAutoConnectPill()
         } else {
             showAutoConnectPill()
-            applyStageText(shown, animate = true)
+            // Already the first line when the stack only waits, so not repeated under it.
+            val title = applyPillTitle(shown)
+            applyStageText(shown.takeIf { title != StatusPillPolicy.Title.STEP }, animate = true)
         }
     }
 
@@ -829,7 +905,7 @@ class MainActivity : BaseActivity() {
                     customVideo?.visibility = View.GONE
                     customImage?.visibility = View.VISIBLE
                     if (customImage != null) {
-                        Glide.with(this).load(file).into(customImage)
+                        ActivityState.glide(this).load(file).into(customImage)
                         if (keepRatio) {
                             autoConnectKenBurnsAnim?.cancel()
                             val scaleAnim = ObjectAnimator.ofPropertyValuesHolder(
@@ -849,7 +925,7 @@ class MainActivity : BaseActivity() {
                     customVideo?.visibility = View.GONE
                     customImage?.visibility = View.VISIBLE
                     if (customImage != null) {
-                        Glide.with(this).asGif().load(file).into(customImage)
+                        ActivityState.glide(this).asGif().load(file).into(customImage)
                     }
                 }
                 "video" -> {
@@ -1025,7 +1101,35 @@ class MainActivity : BaseActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            // Like any launcher, Home leaves whatever inner screen was open (USB list, network
+            // list, app drawer) for the home itself. The home then shows its first page.
+            returnToHomeRoot()
+            viewModel.homePressed.value = SystemClock.uptimeMillis()
+        }
+        applyTurnScreenOn(intent)
         handleLaunchIntent(intent)
+    }
+
+    /**
+     * Pops the nav back stack down to the home. super.onNewIntent has already marked the fragment
+     * state as not saved, so the pop is legal here; the check only guards a host that changes that.
+     */
+    private fun returnToHomeRoot() {
+        val navHost = supportFragmentManager.findFragmentById(R.id.main_content)
+            as? androidx.navigation.fragment.NavHostFragment ?: return
+        val navController = navHost.navController
+        val current = navController.currentDestination?.id ?: return
+        if (current == R.id.homeFragment) return
+        if (supportFragmentManager.isStateSaved) {
+            AppLog.w("MainActivity: Home key on an inner screen with the fragment state saved, not popping")
+            return
+        }
+        if (navController.popBackStack(R.id.homeFragment, false)) {
+            AppLog.i("MainActivity: Home key, back to the home from ${runCatching { resources.getResourceEntryName(current) }.getOrDefault(current.toString())}")
+        } else {
+            AppLog.w("MainActivity: Home key, the home is not on the back stack")
+        }
     }
 
     /**
@@ -1196,6 +1300,7 @@ class MainActivity : BaseActivity() {
         val root = findViewById<View>(R.id.root)
         val appSettings = Settings(this)
         SystemUI.apply(window, root, appSettings.fullscreenMode)
+        SystemUI.keepLegacyBarsHidden(window, appSettings.fullscreenMode)
     }
 
     override fun onResume() {
@@ -1214,8 +1319,13 @@ class MainActivity : BaseActivity() {
         ContextCompat.registerReceiver(this, orientationReceiver, android.content.IntentFilter(AapService.ACTION_ORIENTATION_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         isOrientationReceiverRegistered = true
 
-        // If an Android Auto session is active, bring the projection activity to front
-        if (App.provide(this).commManager.isConnected && !App.isPiPActive && !AapProjectionActivity.isForeground) {
+        // If an Android Auto session is active, bring the projection activity to front. As the
+        // unit's launcher the home is the base screen and the session keeps running behind it, so
+        // there the projection is opened from the main button. Without this, moving the projection
+        // to the background looked like it restarted the session two seconds later.
+        if (App.provide(this).commManager.isConnected && !App.isPiPActive &&
+            !AapProjectionActivity.isForeground && !CarLauncherManager.isDefaultLauncher(this)
+        ) {
             AppLog.i("MainActivity: Active session detected, bringing projection to front")
             bringProjectionToFront()
         }
@@ -1253,6 +1363,10 @@ class MainActivity : BaseActivity() {
      */
     /** The condition the banner is currently reporting, so the log line is not repeated. */
     private var loggedBannerIssue: ConnectionIssue? = null
+
+    /** Whether the connection issue banner is on screen, so the home holds its own hints back. */
+    fun connectionIssueBannerShown(): Boolean =
+        findViewById<View>(R.id.connection_issue_banner)?.visibility == View.VISIBLE
 
     private fun updateConnectionIssueBanner() {
         val banner = findViewById<View>(R.id.connection_issue_banner) ?: return
@@ -1300,6 +1414,8 @@ class MainActivity : BaseActivity() {
                     R.string.connection_issue_banner_wifi_direct_refused
                 ConnectionIssue.WIFI_DIRECT_STACK_CYCLED ->
                     R.string.connection_issue_banner_wifi_direct_cycled
+                ConnectionIssue.WIFI_DIRECT_STACK_STUCK ->
+                    R.string.connection_issue_banner_wifi_direct_stuck
                 ConnectionIssue.WIFI_RADIO_OFF ->
                     R.string.connection_issue_banner_wifi_radio_off
                 ConnectionIssue.VIDEO_LINK_TOO_SLOW ->
@@ -1337,6 +1453,34 @@ class MainActivity : BaseActivity() {
     }
 
     /**
+     * The stuck-stack banner's action. Restarts WiFi itself when it can; otherwise opens the system
+     * WiFi panel, where switching WiFi off and on is two taps.
+     */
+    private fun restartWifiFromBanner() {
+        lifecycleScope.launch {
+            val route = WifiStackRecovery.availableRoute()
+            if (route == OemAppManager.ExecutionBackend.NONE && !Settings(this@MainActivity).wifiRestartRootGranted) {
+                openWifiPanel()
+                return@launch
+            }
+            ToastUtils.showToast(this@MainActivity, R.string.wifi_restart_running, Toast.LENGTH_SHORT, force = true)
+            val (ok, _) = WifiStackRecovery.restartWifi(applicationContext, "banner tap")
+            if (!ok) {
+                ToastUtils.showToast(this@MainActivity, R.string.wifi_restart_failed, Toast.LENGTH_LONG, force = true)
+                openWifiPanel()
+            }
+        }
+    }
+
+    private fun openWifiPanel() {
+        try {
+            startActivity(WifiStackRecovery.wifiPanelIntent())
+        } catch (e: Exception) {
+            AppLog.w("MainActivity: could not open the WiFi panel: ${e.message}")
+        }
+    }
+
+    /**
      * Open Settings on the row that fixes [issue].
      *
      * Seeds the search box rather than using EXTRA_DESTINATION, which targets a whole screen: every
@@ -1362,6 +1506,11 @@ class MainActivity : BaseActivity() {
             ConnectionIssue.HANDS_FREE_RECORD_REFUSED -> return
             // The remedy is on the phone, and this unit is already applying the one it has.
             ConnectionIssue.PHONE_HOLDS_STALE_ENDPOINT -> return
+            // The remedy is a WiFi restart: done here when root or local ADB allows, else the panel.
+            ConnectionIssue.WIFI_DIRECT_STACK_STUCK -> {
+                restartWifiFromBanner()
+                return
+            }
             // Auto-reconnect is a per-network switch in Android's own WiFi settings.
             ConnectionIssue.HOME_WIFI_REJOINED_BESIDE_GROUP -> {
                 try {
@@ -1404,8 +1553,18 @@ class MainActivity : BaseActivity() {
         startActivity(aapIntent)
     }
 
+    /** Lights the panel, and asks to lift a keyguard, for a service-raised launch; onPause clears it so a later resume does not. */
+    private fun applyTurnScreenOn(launchIntent: Intent?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 &&
+            launchIntent?.getBooleanExtra(EXTRA_TURN_SCREEN_ON, false) == true) {
+            setTurnScreenOn(true)
+            ScreenPower.requestDismissKeyguard(this, "MainActivity")
+        }
+    }
+
     override fun onPause() {
         super.onPause()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setTurnScreenOn(false)
         if (isOrientationReceiverRegistered) {
             unregisterReceiver(orientationReceiver)
             isOrientationReceiverRegistered = false
@@ -1419,7 +1578,11 @@ class MainActivity : BaseActivity() {
         val wizardPending = appSettings.onboardingVersion < OnboardingActivity.CURRENT_ONBOARDING_VERSION
         if (wizardPending && !OnboardingActivity.deferredThisSession) {
             // The wizard's permissions step handles runtime permissions, so don't also prompt here.
-            startActivity(Intent(this, OnboardingActivity::class.java))
+            // The wizard has a task of its own (see the manifest), so a Home intent that clears
+            // this singleTask activity's task leaves it alive. NEW_TASK with the same plain intent
+            // brings that task back as it was, at the step and screen the user left, instead of
+            // starting a second wizard, however many times this runs.
+            startActivity(Intent(this, OnboardingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else if (!wizardPending) {
             // Onboarding already completed (e.g. upgraders): request runtime permissions directly.
             requestPermissions()
@@ -1449,6 +1612,7 @@ class MainActivity : BaseActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        ActivityState.release(this, findViewById(R.id.auto_connect_loading_custom_image))
         if (isFinishReceiverRegistered) {
             unregisterReceiver(finishReceiver)
             isFinishReceiverRegistered = false
@@ -1469,7 +1633,7 @@ class MainActivity : BaseActivity() {
 
     fun applyCustomHomeBackground() {
         findViewById<ImageView>(R.id.custom_home_background)?.let {
-            try { Glide.with(this).clear(it) } catch (_: Exception) {}
+            try { ActivityState.glide(this).clear(it) } catch (_: Exception) {}
             it.setImageDrawable(null)
             it.visibility = View.GONE
         }
@@ -1480,6 +1644,7 @@ class MainActivity : BaseActivity() {
         private const val permissionRequestCode = 97
         @Volatile var hasRequestedPermissionsThisSession: Boolean = false
         const val EXTRA_LAUNCH_SOURCE = "launch_source"
+        const val EXTRA_TURN_SCREEN_ON = "turn_screen_on"
         const val LAUNCH_SOURCE_BLUETOOTH = "Bluetooth auto-start"
         const val EXTRA_SHOW_DRIVER_SELECTOR = "show_driver_selector"
 

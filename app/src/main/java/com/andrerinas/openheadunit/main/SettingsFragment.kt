@@ -1,5 +1,6 @@
 package com.andrerinas.openheadunit.main
 
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.hct.HctServiceObserver
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -13,6 +14,7 @@ import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -21,9 +23,11 @@ import android.widget.Toast
 import android.content.ClipData
 import android.content.ClipboardManager
 import com.andrerinas.openheadunit.aap.protocol.messages.BluetoothAnnouncePolicy
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.zbt.ZbtDiscovery
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.zjsocket.ZjSocketProbe
 import com.andrerinas.openheadunit.utils.OemAppManager
 import com.andrerinas.openheadunit.utils.CarLauncherManager
-import com.andrerinas.openheadunit.ssl.ConscryptInitializer
+import com.andrerinas.openheadunit.utils.OnboardingLauncherPolicy
 import com.andrerinas.openheadunit.utils.UpdateChecker
 import com.andrerinas.openheadunit.utils.UpdateLinkPolicy
 import androidx.activity.OnBackPressedCallback
@@ -36,10 +40,11 @@ import androidx.recyclerview.widget.RecyclerView
 import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.aap.AapService
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.esp32.Esp32RelaySession
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.esp32.Esp32RelayStore
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.CredentialField
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeAaWakeDamagePolicy
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.zbt.ZbtProbe
-import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.zbt.ZbtDaemonReachability
 import com.andrerinas.openheadunit.input.MediaKeyRoutingPolicy
 import com.andrerinas.openheadunit.connection.wifi.direct.ObservedP2pCredentials
 import com.andrerinas.openheadunit.connection.wifi.direct.P2pIdentityEdit
@@ -61,6 +66,10 @@ import com.andrerinas.openheadunit.decoder.video.VideoFaultInjector
 import com.andrerinas.openheadunit.decoder.video.DeviceMemoryProfile
 import com.andrerinas.openheadunit.main.settings.SettingItem
 import com.andrerinas.openheadunit.main.settings.SettingsAdapter
+import com.andrerinas.openheadunit.main.settings.SettingsCategory
+import com.andrerinas.openheadunit.main.settings.SettingsFilterPolicy
+import com.andrerinas.openheadunit.main.settings.SettingsHeaderController
+import com.andrerinas.openheadunit.main.settings.SettingsLayoutPolicy
 import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.AppPermissions
 import com.andrerinas.openheadunit.utils.AppThemeManager
@@ -72,11 +81,11 @@ import com.andrerinas.openheadunit.utils.LocaleHelper
 import com.andrerinas.openheadunit.BuildConfig
 import com.andrerinas.openheadunit.utils.LogExporter
 import com.andrerinas.openheadunit.utils.SettingsBackupManager
+import com.andrerinas.openheadunit.utils.SettingsRestoreHandler
 import com.andrerinas.openheadunit.utils.ToastUtils
 import com.andrerinas.openheadunit.utils.VpnControl
 import com.andrerinas.openheadunit.utils.DialogUtils
 import com.andrerinas.openheadunit.utils.ProjectionSetupQrDialog
-import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,7 +94,9 @@ import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeAaHandsh
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.ExternalBtTransportPolicy
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeCredentialsPreflight
 import com.andrerinas.openheadunit.utils.BluetoothHelper
+import com.andrerinas.openheadunit.utils.ExternalBtPolicy
 import androidx.lifecycle.lifecycleScope
+import com.andrerinas.openheadunit.utils.WifiStackRecovery
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.andrerinas.openheadunit.connection.wifi.modes.helper.HelperStrategy
@@ -110,13 +121,10 @@ class SettingsFragment : Fragment() {
     private var preflightJob: Job? = null
     private lateinit var settingsRecyclerView: RecyclerView
     private lateinit var settingsAdapter: SettingsAdapter
-    private lateinit var toolbar: MaterialToolbar
-    private var saveButton: MaterialButton? = null
-    private var resetButton: MaterialButton? = null
+    // Back, title, Basic/Advanced, search, reset, save and the category rail or chips.
+    private var header: SettingsHeaderController? = null
 
-    // Basic/Advanced tab + search state (Feature A)
-    private var settingsTabGroup: com.google.android.material.button.MaterialButtonToggleGroup? = null
-    private var searchInput: com.google.android.material.textfield.TextInputEditText? = null
+    // Search state; the tab state is saved at once in settings.isAdvancedSettingsActive.
     private var searchQuery: String = ""
     // The complete, unfiltered list built by updateSettingsList(); rendering filters this.
     private var fullSettingsList: List<SettingItem> = emptyList()
@@ -125,23 +133,27 @@ class SettingsFragment : Fragment() {
     // Wireless items here only appear in Basic when the user connects wirelessly (see filterSettings).
     private val basicSettingIds = setOf(
         // General
-        "autoOptimize", "connectionMode", "appLanguage",
+        "autoOptimize", "connectionMode", "appLanguage", "listenForUsbDevices",
         // Wireless (shown in Basic only when WiFi is among the selected connection modes).
         // The hotspot entries come along with the transport choice: they only render once Hotspot
         // is picked, and on a device that will not let an app read its hotspot configuration the
         // manual name is the only way to finish setting the route up.
         "wifiConnectionMode",
-        "nativeApTransport", "nativeApTransportHint", "hotspotBand", "hotspotBandHint",
+        "nativeApTransport", "hotspotBand",
         // The WiFi Direct band, for the same reason as the hotspot one beside it: it is the first
         // thing to try when a wireless session connects and shows no picture, and a user sent to
         // Advanced to find it is a user who never finds it.
-        "wifiDirectBand", "wifiDirectBandHint",
+        "wifiDirectBand",
         // And the channel within the band, which is the same kind of first thing to try: a
         // network on a channel the phone's regulatory domain forbids is one it never lists.
         "fiveGhzChannel",
         "hotspotSsidOverride", "hotspotPasswordOverride",
         // "What is my head unit's WiFi password" is an everyday question, not an Advanced one.
         "wifiDirectLastNetwork", "wifiDirectGroupIdentity",
+        // Which phone Native AA wakes: the first thing to set when two phones share the car.
+        "nativePokeBt", "nativePokeAllPaired",
+        // Which Bluetooth the phone pairs with, and the ESP32 relay page it leads to once chosen.
+        "bluetoothLink", "Esp32Relay",
         "hotspotInterfaceOverride",
         // Dark mode
         "darkModeSettings",
@@ -152,78 +164,71 @@ class SettingsFragment : Fragment() {
         // Graphic
         "resolution", "dpiPixelDensity", "viewMode", "screenOrientation", "startInFullscreenMode",
         // Theming
-        "theming", "loadingScreen", "customization",
+        "loadingScreen", "customization",
         // Video
         "videoCodec", "fpsLimit",
         // Input
         "keymap",
         // Audio
-        "enableAudioSink", "audioStreamSettings", "useAAudioOutput", "micSettings", "audioVolumeOffsets",
+        "enableAudioSink", "audioStreamSettings", "audioMatchingMode", "audioMatchingModeHint", "useAAudioOutput", "micSettings", "audioVolumeOffsets",
         // Info
         "version", "about", "support"
     )
 
     // Local state to hold changes before saving
-    private var pendingAdvancedSettings: Boolean? = null
-    private var pendingUseGps: Boolean? = null
-    private var pendingShowNavigationNotifications: Boolean? = null
-    private var pendingSyncMediaSessionAaMetadata: Boolean? = null
-    private var pendingAutoResumePlaybackOnReconnect: Boolean? = null
-    private var pendingResolution: Int? = null
-    private var pendingDpi: Int? = null
-    private var pendingPixelAspectRatioE4: Int? = null
-    private var pendingStaticBSSID: String? = null
-    private var pendingStaticP2pBSSID: String? = null
-    private var pendingFullscreenMode: Settings.FullscreenMode? = null
-    private var pendingViewMode: Settings.ViewMode? = null
-    private var pendingForceSoftware: Boolean? = null
-    private var pendingSoftwareVideoDecoder: Settings.SoftwareVideoDecoder? = null
-    private var pendingVideoCodec: String? = null
-    private var pendingFpsLimit: Int? = null
-    private var pendingBluetoothAddress: String? = null
-    private var pendingBluetoothAnnounceSkip: Boolean? = null
-    private var pendingEnableAudioSink: Boolean? = null
-    private var pendingStaticAudioFocus: Boolean? = null
-    private var pendingPlaybackFocusMode: PlaybackFocusPolicy.Mode? = null
-    private var pendingUseAacAudio: Boolean? = null
-    private var pendingUseAAudioOutput: Boolean? = null
-    private var pendingAttachHwDspEqualizer: Boolean? = null
-    private var pendingMicInputSource: Int? = null
-    private var pendingEnableRotary: Boolean? = null
-    private var pendingMediaKeyRouting: MediaKeyRoutingPolicy.Mode? = null
-    private var pendingAudioLatencyMultiplier: Int? = null
-    private var pendingUseLibusb: Boolean? = null
-    private var pendingAudioQueueCapacity: Int? = null
-    private var pendingShowToastMessages: Boolean? = null
-    private var pendingScreenOrientation: Settings.ScreenOrientation? = null
-    private var pendingAppLanguage: String? = null
-    private var pendingFakeSpeed: Boolean? = null
-    private var pendingEnableVehicleFeatures: Boolean? = null
-    private var pendingSendVehicleTelemetry: Boolean? = null
-    private var pendingShowVehicleOsd: Boolean? = null
-    private var pendingGalaSpeedVolume: Int? = null
-    private var pendingDfmSpeedLock: Boolean? = null
-    private var pendingDfmAutoRelock: Boolean? = null
-    private var pendingDfmDrivingLatch: Boolean? = null
-    private var pendingDfmRemoteLockFeedback: Int? = null
-    private var pendingDfmRemoteWindowClose: Boolean? = null
-    private var pendingDfmFollowMeHome: Int? = null
-    private var pendingDfmCeilingLightDelay: Int? = null
-    private var pendingDfmPowerSavingTime: Int? = null
-    private var pendingNarrowBandProfileCap: Boolean? = null
-    private var pendingDebugVideoLowLatency: Boolean? = null
-    private var pendingAllowExternalConfiguration: Boolean? = null
-    private var pendingKeepDummyVpnDuringSession: Boolean? = null
+    private val pending = SettingsPendingCopy()
+    /** The ESP32 relay keeps its own store, so its master switch is held here until Save. */
+    private var pendingEsp32RelayEnabled: Boolean? = null
+    private var pendingUseGps by pending::useGps
+    private var pendingShowNavigationNotifications by pending::showNavigationNotifications
+    private var pendingSyncMediaSessionAaMetadata by pending::syncMediaSessionAaMetadata
+    private var pendingAutoResumePlaybackOnReconnect by pending::autoResumePlaybackOnReconnect
+    private var pendingResolution by pending::resolution
+    private var pendingDpi by pending::dpi
+    private var pendingPixelAspectRatioE4 by pending::pixelAspectRatioE4
+    private var pendingStaticBSSID by pending::staticBSSID
+    private var pendingStaticP2pBSSID by pending::staticP2pBSSID
+    private var pendingFullscreenMode by pending::fullscreenMode
+    private var pendingViewMode by pending::viewMode
+    private var pendingForceSoftware by pending::forceSoftware
+    private var pendingSoftwareVideoDecoder by pending::softwareVideoDecoder
+    private var pendingVideoCodec by pending::videoCodec
+    private var pendingFpsLimit by pending::fpsLimit
+    private var pendingBluetoothAddress by pending::bluetoothAddress
+    private var pendingBluetoothAnnounceSkip by pending::bluetoothAnnounceSkip
+    private var pendingEnableAudioSink by pending::enableAudioSink
+    private var pendingStaticAudioFocus by pending::staticAudioFocus
+    private var pendingPlaybackFocusMode by pending::playbackFocusMode
+    private var pendingUseAacAudio by pending::useAacAudio
+    private var pendingUseAAudioOutput by pending::useAAudioOutput
+    private var pendingAttachHwDspEqualizer by pending::attachHwDspEqualizer
+    private var pendingMicInputSource by pending::micInputSource
+    private var pendingEnableRotary by pending::enableRotary
+    private var pendingMediaKeyRouting by pending::mediaKeyRouting
+    private var pendingAudioLatencyMultiplier by pending::audioLatencyMultiplier
+    private var pendingAudioTimeCorrectionMode by pending::audioMatchingMode
+    private var pendingUseLibusb by pending::useLibusb
+    private var pendingListenForUsbDevices by pending::listenForUsbDevices
+    private var pendingAudioQueueCapacity by pending::audioQueueCapacity
+    private var pendingShowToastMessages by pending::showToastMessages
+    private var pendingScreenOrientation by pending::screenOrientation
+    private var pendingAppLanguage by pending::appLanguage
+    private var pendingAutoRestartWifi by pending::autoRestartWifi
+    private var pendingNarrowBandProfileCap by pending::narrowBandProfileCap
+    private var pendingDebugVideoLowLatency by pending::debugVideoLowLatency
+    private var pendingAllowExternalConfiguration by pending::allowExternalConfiguration
+    private var pendingKeepDummyVpnDuringSession by pending::keepDummyVpnDuringSession
 
-    private var pendingWifiConnectionMode: WifiLauncherMode? = null
-    private var pendingHelperConnectionStrategy: HelperStrategy? = null
-    private var pendingAutoEnableHotspot: Boolean? = null
-    private var pendingWaitForWifi: Boolean? = null
-    private var pendingWaitForWifiTimeout: Int? = null
-    private var pendingBluetoothManagerServiceName: String? = null
-    private var pendingNativeAaIgnoreExternalBt: Boolean? = null
-    private var pendingExternalBtZbtTransport: Boolean? = null
-    private var pendingExternalBtBlinkTransport: Boolean? = null
+    private var pendingWifiConnectionMode by pending::wifiConnectionMode
+    private var pendingHelperConnectionStrategy by pending::helperConnectionStrategy
+    private var pendingAutoEnableHotspot by pending::autoEnableHotspot
+    private var pendingWaitForWifi by pending::waitForWifi
+    private var pendingWaitForWifiTimeout by pending::waitForWifiTimeout
+    private var pendingBluetoothManagerServiceName by pending::bluetoothManagerServiceName
+    private var pendingNativeAaIgnoreExternalBt by pending::nativeAaIgnoreExternalBt
+    private var pendingExternalBtZbtTransport by pending::externalBtZbtTransport
+    private var pendingExternalBtBlinkTransport by pending::externalBtBlinkTransport
+    private var pendingExternalBtZjSocketTransport by pending::externalBtZjSocketTransport
 
     // The probe's verdict is not a pending setting: it changes nothing and there is nothing to
     // save. It lives in the companion object with the job that produces it. This one is
@@ -231,62 +236,82 @@ class SettingsFragment : Fragment() {
     private var zbtProbeFollowJob: Job? = null
     /** Resolves which external-BT route the Native AA dialog should describe. Cancelled on exit. */
     private var externalBtRouteJob: Job? = null
-    private var pendingNativeApTransport: NativeStrategy? = null
-    private var pendingNativeDriverSelectionMode: NativeDriverSelectionPolicy.Mode? = null
-    private var pendingNativeDriverSelectionTimeout: Int? = null
-    private var pendingNativePreferredDeviceMac: String? = null
-    private var pendingWifiDirectBand: Int? = null
-    private var pendingWifiDirectStableIdentity: Boolean? = null
+    private var pendingNativeApTransport by pending::nativeApTransport
+    private var pendingNativeDriverSelectionMode by pending::nativeDriverSelectionMode
+    private var pendingNativeDriverSelectionTimeout by pending::nativeDriverSelectionTimeout
+    private var pendingNativePreferredDeviceMac by pending::nativePreferredDeviceMac
+    private var pendingNativePokeBtMacs by pending::nativePokeBtMacs
+    private var pendingNativePokeAllPaired by pending::nativePokeAllPaired
+    private var pendingWifiDirectBand by pending::wifiDirectBand
+    private var pendingWifiDirectStableIdentity by pending::wifiDirectStableIdentity
     // The pair and its provenance move together; null on the second means neither was edited,
     // which is the only way null on the first can mean "back to a pair the app draws".
-    private var pendingWifiDirectGroupIdentity: StoredP2pIdentity? = null
-    private var pendingWifiDirectIdentityUserSet: Boolean? = null
-    private var pendingStationStandDownMode: Int? = null
-    private var pendingHotspotBand: Int? = null
-    private var pendingFiveGhzChannel: Int? = null
-    private var pendingHotspotSsid: String? = null
-    private var pendingHotspotPassword: String? = null
-    private var pendingHotspotInterface: String? = null
+    private var pendingWifiDirectGroupIdentity by pending::wifiDirectGroupIdentity
+    private var pendingWifiDirectIdentityUserSet by pending::wifiDirectIdentityUserSet
+    private var pendingStationStandDownMode by pending::stationStandDownMode
+    private var pendingHotspotBand by pending::hotspotBand
+    private var pendingFiveGhzChannel by pending::fiveGhzChannel
+    private var pendingHotspotSsid by pending::hotspotSsid
+    private var pendingHotspotPassword by pending::hotspotPassword
+    private var pendingHotspotInterface by pending::hotspotInterface
 
-    private var pendingEnableCarLauncher: Boolean? = null
-    private var pendingEnableFloatingButton: Boolean? = null
-    private var pendingFloatingButtonConnectionStatusMode: Boolean? = null
-    private var pendingFloatingButtonDisconnectedOpacityPercent: Int? = null
-    private var pendingFloatingButtonSizeDp: Int? = null
-    private var pendingFloatingButtonOpacityPercent: Int? = null
-    private var pendingFloatingButtonXPercent: Int? = null
-    private var pendingFloatingButtonYPercent: Int? = null
-    private var pendingAaExitAction: Settings.ExitAction? = null
-    private var pendingVideoFitMode: Settings.VideoFitMode? = null
-    private var pendingForcedScale: Boolean? = null
-    private var pendingHudMirroring: Boolean? = null
+    private var pendingEnableCarLauncher by pending::enableCarLauncher
+    private var pendingEnableFloatingButton by pending::enableFloatingButton
+    private var pendingFloatingButtonConnectionStatusMode by pending::floatingButtonConnectionStatusMode
+    private var pendingFloatingButtonDisconnectedOpacityPercent by pending::floatingButtonDisconnectedOpacityPercent
+    private var pendingFloatingButtonSizeDp by pending::floatingButtonSizeDp
+    private var pendingFloatingButtonOpacityPercent by pending::floatingButtonOpacityPercent
+    private var pendingFloatingButtonXPercent by pending::floatingButtonXPercent
+    private var pendingFloatingButtonYPercent by pending::floatingButtonYPercent
+    private var pendingAaExitAction by pending::aaExitAction
+    private var pendingVideoFitMode by pending::videoFitMode
+    private var pendingForcedScale by pending::forcedScale
+    private var pendingHudMirroring by pending::hudMirroring
 
-    private var pendingKillOnDisconnect: Boolean? = null
-    private var pendingAutoKillOemApps: Boolean? = null
-    private var pendingRaiseProjectionDuringCall: Boolean? = null
+    private var pendingKillOnDisconnect by pending::killOnDisconnect
+    private var pendingAutoKillOemApps by pending::autoKillOemApps
+    private var pendingRaiseProjectionDuringCall by pending::raiseProjectionDuringCall
 
     // Custom Insets
-    private var pendingInsetLeft: Int? = null
-    private var pendingInsetTop: Int? = null
-    private var pendingInsetRight: Int? = null
-    private var pendingInsetBottom: Int? = null
+    private var pendingInsetLeft by pending::insetLeft
+    private var pendingInsetTop by pending::insetTop
+    private var pendingInsetRight by pending::insetRight
+    private var pendingInsetBottom by pending::insetBottom
 
 
 
-    private var pendingMediaVolumeOffset: Int? = null
-    private var pendingGuidanceVolumeOffset: Int? = null
-    private var pendingSystemVolumeOffset: Int? = null
+    private var pendingMediaVolumeOffset by pending::mediaVolumeOffset
+    private var pendingGuidanceVolumeOffset by pending::guidanceVolumeOffset
+    private var pendingSystemVolumeOffset by pending::systemVolumeOffset
 
-    private var pendingHideBatteryLevel: Boolean? = null
-    private var pendingHidePhoneSignal: Boolean? = null
-    private var pendingHideClock: Boolean? = null
+    private var pendingHideBatteryLevel by pending::hideBatteryLevel
+    private var pendingHidePhoneSignal by pending::hidePhoneSignal
+    private var pendingHideClock by pending::hideClock
 
     private var requiresRestart = false
     private var requiresServiceRestart = false
     private var hasChanges = false
-    private val SAVE_ITEM_ID = 1001
-    private val RESET_ITEM_ID = 1002
     private var pendingStorageAction: (() -> Unit)? = null
+
+    // The preferred-phone row lists paired devices, which needs BLUETOOTH_CONNECT on API 31+.
+    private val preferredDevicePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+        if (isGranted) {
+            updateSettingsList()
+            showPreferredDevicePicker()
+        } else {
+            ToastUtils.showToast(requireContext(), R.string.bt_permission_denied, Toast.LENGTH_LONG, force = true)
+        }
+    }
+
+    // The wake list also lists paired devices, so it needs the same permission.
+    private val wakeDevicePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+        if (isGranted) showWakeDevicePicker()
+        else ToastUtils.showToast(requireContext(), R.string.bt_permission_denied, Toast.LENGTH_LONG, force = true)
+    }
+
+    private val wakeBluetoothEnableLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) showWakeDevicePicker()
+    }
 
     private val bluetoothPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
         if (isGranted) {
@@ -311,6 +336,11 @@ class SettingsFragment : Fragment() {
         if (!granted && VpnControl.consentDeniedRes != 0) {
             ToastUtils.showToast(requireContext(), VpnControl.consentDeniedRes, Toast.LENGTH_LONG, force = true)
         }
+        updateSettingsList()
+    }
+
+    private val homeRoleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        CarLauncherManager.onRoleRequestResult(requireContext())
         updateSettingsList()
     }
 
@@ -357,112 +387,14 @@ class SettingsFragment : Fragment() {
 
         settings = App.provide(requireContext()).settings
 
+        // Picking this app as home clears this screen before its Save, so a held role counts as on.
+        val held = CarLauncherManager.isDefaultLauncher(requireContext())
+        if (OnboardingLauncherPolicy.launcherModeOnOpen(settings.enableCarLauncher, held) != settings.enableCarLauncher) {
+            settings.enableCarLauncher = true
+            AppLog.i("SettingsFragment: the app holds the home role, storing car launcher mode")
+        }
         // Initialize local state with current values
-        pendingAdvancedSettings = settings.isAdvancedSettingsActive
-        pendingUseGps = settings.useGpsForNavigation
-        pendingShowNavigationNotifications = settings.showNavigationNotifications
-        pendingSyncMediaSessionAaMetadata = settings.syncMediaSessionWithAaMetadata
-        pendingAutoResumePlaybackOnReconnect = settings.autoResumePlaybackOnReconnect
-        pendingResolution = settings.resolutionId
-        pendingDpi = settings.dpiPixelDensity
-        pendingPixelAspectRatioE4 = settings.pixelAspectRatioE4
-        pendingStaticBSSID = settings.staticBSSID
-        pendingStaticP2pBSSID = settings.staticP2pBSSID
-        pendingFullscreenMode = settings.fullscreenMode
-        pendingViewMode = settings.viewMode
-        pendingForceSoftware = settings.forceSoftwareDecoding
-        pendingSoftwareVideoDecoder = settings.softwareVideoDecoder
-        pendingVideoCodec = settings.videoCodec
-        pendingFpsLimit = settings.fpsLimit
-        pendingBluetoothAddress = settings.bluetoothAddress
-        pendingBluetoothAnnounceSkip = BluetoothAnnouncePolicy.isSkip(settings.bluetoothAnnounceMode)
-        pendingEnableAudioSink = settings.enableAudioSink
-        pendingStaticAudioFocus = settings.staticAudioFocus
-        pendingPlaybackFocusMode = settings.playbackFocusMode
-        pendingUseAacAudio = settings.useAacAudio
-        pendingUseAAudioOutput = settings.useAAudioOutput
-        pendingAttachHwDspEqualizer = settings.attachHwDspEqualizer
-        pendingMicInputSource = settings.micInputSource
-        pendingEnableRotary = settings.enableRotary
-        pendingMediaKeyRouting = settings.mediaKeyRouting
-        pendingAudioLatencyMultiplier = settings.audioLatencyMultiplier
-        pendingAudioQueueCapacity = settings.audioQueueCapacity
-        pendingShowToastMessages = settings.showToastMessages
-        pendingScreenOrientation = settings.screenOrientation
-        pendingAppLanguage = settings.appLanguage
-
-        pendingEnableCarLauncher = settings.enableCarLauncher
-        pendingEnableFloatingButton = settings.enableFloatingButton
-        pendingFloatingButtonConnectionStatusMode = settings.floatingButtonConnectionStatusMode
-        pendingFloatingButtonDisconnectedOpacityPercent = settings.floatingButtonDisconnectedOpacityPercent
-        pendingFloatingButtonSizeDp = settings.floatingButtonSizeDp
-        pendingFloatingButtonOpacityPercent = settings.floatingButtonOpacityPercent
-        pendingFloatingButtonXPercent = settings.floatingButtonXPercent
-        pendingFloatingButtonYPercent = settings.floatingButtonYPercent
-        pendingAaExitAction = settings.rawAaExitAction
-        pendingVideoFitMode = settings.videoFitMode
-        pendingForcedScale = settings.forcedScale
-        pendingHudMirroring = settings.hudMirroring
-
-        pendingKillOnDisconnect = settings.rawKillOnDisconnect
-        pendingAutoKillOemApps = settings.autoKillOemApps
-        pendingRaiseProjectionDuringCall = settings.raiseProjectionDuringCall
-        pendingAutoEnableHotspot = settings.autoEnableHotspot
-        pendingFakeSpeed = settings.fakeSpeed
-        pendingEnableVehicleFeatures = settings.enableVehicleFeatures
-        pendingSendVehicleTelemetry = settings.sendVehicleTelemetry
-        pendingShowVehicleOsd = settings.showVehicleOsd
-        pendingGalaSpeedVolume = settings.galaSpeedVolume
-        pendingDfmSpeedLock = settings.dfmSpeedLock
-        pendingDfmAutoRelock = settings.dfmAutoRelock
-        pendingDfmDrivingLatch = settings.dfmDrivingLatch
-        pendingDfmRemoteLockFeedback = settings.dfmRemoteLockFeedback
-        pendingDfmRemoteWindowClose = settings.dfmRemoteWindowClose
-        pendingDfmFollowMeHome = settings.dfmFollowMeHome
-        pendingDfmCeilingLightDelay = settings.dfmCeilingLightDelay
-        pendingDfmPowerSavingTime = settings.dfmPowerSavingTime
-        pendingUseLibusb = settings.useLibusb
-        pendingNarrowBandProfileCap = settings.narrowBandProfileCap
-        pendingDebugVideoLowLatency = settings.debugVideoLowLatency
-        pendingAllowExternalConfiguration = settings.allowExternalConfiguration
-        pendingKeepDummyVpnDuringSession = settings.keepDummyVpnDuringSession
-
-        pendingWifiConnectionMode = settings.wifiConnectionMode
-        pendingHelperConnectionStrategy = settings.helperConnectionStrategy
-        pendingWaitForWifi = settings.waitForWifiBeforeWifiDirect
-        pendingWaitForWifiTimeout = settings.waitForWifiTimeout
-        pendingBluetoothManagerServiceName = settings.bluetoothManagerServiceName
-        pendingNativeAaIgnoreExternalBt = settings.nativeAaIgnoreExternalBt
-        pendingExternalBtZbtTransport = settings.externalBtZbtTransport
-        pendingExternalBtBlinkTransport = settings.externalBtBlinkTransport
-        pendingNativeApTransport = settings.nativeApStrategy
-        pendingNativeDriverSelectionMode = settings.nativeDriverSelectionMode
-        pendingNativeDriverSelectionTimeout = settings.nativeDriverSelectionTimeoutSec
-        pendingNativePreferredDeviceMac = settings.nativePreferredDeviceMac
-        pendingWifiDirectBand = settings.wifiDirectBand
-        pendingWifiDirectStableIdentity = settings.wifiDirectStableIdentity
-        pendingWifiDirectGroupIdentity = settings.wifiDirectGroupIdentity
-        pendingWifiDirectIdentityUserSet = settings.wifiDirectIdentityUserSet
-        pendingStationStandDownMode = settings.stationStandDownMode
-        pendingHotspotBand = settings.hotspotBand
-        pendingFiveGhzChannel = settings.fiveGhzChannel
-        pendingHotspotSsid = settings.hotspotSsid
-        pendingHotspotPassword = settings.hotspotPassword
-        pendingHotspotInterface = settings.hotspotInterface
-
-        pendingInsetLeft = settings.insetLeft
-        pendingInsetTop = settings.insetTop
-        pendingInsetRight = settings.insetRight
-        pendingInsetBottom = settings.insetBottom
-
-
-        pendingMediaVolumeOffset = settings.mediaVolumeOffset
-        pendingGuidanceVolumeOffset = settings.guidanceVolumeOffset
-        pendingSystemVolumeOffset = settings.systemVolumeOffset
-
-        pendingHidePhoneSignal = settings.hidePhoneSignal
-        pendingHideBatteryLevel = settings.hideBatteryLevel
-        pendingHideClock = settings.hideClock
+        pending.loadFrom(settings)
 
         // Loading screen settings are handled in LoadingScreenFragment (saves directly)
 
@@ -473,29 +405,14 @@ class SettingsFragment : Fragment() {
             }
         })
 
-        toolbar = view.findViewById(R.id.toolbar)
         settingsAdapter = SettingsAdapter()
         settingsRecyclerView = view.findViewById(R.id.settingsRecyclerView)
         settingsRecyclerView.layoutManager = LinearLayoutManager(requireContext())
         settingsRecyclerView.adapter = settingsAdapter
 
-        setupTabsAndSearch(view)
-
-        // Receive the DPI chosen in the DPI sub-screen and feed it into the pending flow,
-        // so the main "Save (Reconnect needed)" applies it.
-        findNavController().currentBackStackEntry
-            ?.savedStateHandle
-            ?.getLiveData<Int>(DpiSettingsFragment.KEY_DPI_RESULT)
-            ?.observe(viewLifecycleOwner) { newDpi ->
-                if (newDpi != pendingDpi) {
-                    pendingDpi = newDpi
-                    checkChanges()
-                    updateSettingsList()
-                }
-            }
+        setupHeader(view)
 
         updateSettingsList()
-        setupToolbar()
         if (Build.VERSION.SDK_INT >= 26) viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -532,111 +449,16 @@ class SettingsFragment : Fragment() {
     }
 
     private fun reloadPendingStateFromSettings() {
-        pendingAdvancedSettings = settings.isAdvancedSettingsActive
-        pendingUseGps = settings.useGpsForNavigation
-        pendingShowNavigationNotifications = settings.showNavigationNotifications
-        pendingSyncMediaSessionAaMetadata = settings.syncMediaSessionWithAaMetadata
-        pendingAutoResumePlaybackOnReconnect = settings.autoResumePlaybackOnReconnect
-        pendingResolution = settings.resolutionId
-        pendingDpi = settings.dpiPixelDensity
-        pendingPixelAspectRatioE4 = settings.pixelAspectRatioE4
-        pendingFullscreenMode = settings.fullscreenMode
-        pendingViewMode = settings.viewMode
-        pendingForceSoftware = settings.forceSoftwareDecoding
-        pendingSoftwareVideoDecoder = settings.softwareVideoDecoder
-        pendingVideoCodec = settings.videoCodec
-        pendingFpsLimit = settings.fpsLimit
-        pendingBluetoothAddress = settings.bluetoothAddress
-        pendingBluetoothAnnounceSkip = BluetoothAnnouncePolicy.isSkip(settings.bluetoothAnnounceMode)
-        pendingEnableAudioSink = settings.enableAudioSink
-        pendingStaticAudioFocus = settings.staticAudioFocus
-        pendingPlaybackFocusMode = settings.playbackFocusMode
-        pendingUseAacAudio = settings.useAacAudio
-        pendingUseAAudioOutput = settings.useAAudioOutput
-        pendingAttachHwDspEqualizer = settings.attachHwDspEqualizer
-        pendingEnableRotary = settings.enableRotary
-        pendingMediaKeyRouting = settings.mediaKeyRouting
-        pendingAudioLatencyMultiplier = settings.audioLatencyMultiplier
-        pendingAudioQueueCapacity = settings.audioQueueCapacity
-        pendingShowToastMessages = settings.showToastMessages
-        pendingScreenOrientation = settings.screenOrientation
-        pendingAppLanguage = settings.appLanguage
-        pendingEnableCarLauncher = settings.enableCarLauncher
+        pending.loadFrom(settings)
         CarLauncherManager.syncWithSettings(requireContext(), settings.enableCarLauncher)
-        pendingEnableFloatingButton = settings.enableFloatingButton
-        pendingFloatingButtonConnectionStatusMode = settings.floatingButtonConnectionStatusMode
-        pendingFloatingButtonDisconnectedOpacityPercent = settings.floatingButtonDisconnectedOpacityPercent
-        pendingFloatingButtonSizeDp = settings.floatingButtonSizeDp
-        pendingFloatingButtonOpacityPercent = settings.floatingButtonOpacityPercent
-        pendingFloatingButtonXPercent = settings.floatingButtonXPercent
-        pendingFloatingButtonYPercent = settings.floatingButtonYPercent
-        pendingAaExitAction = settings.rawAaExitAction
-        pendingVideoFitMode = settings.videoFitMode
-        pendingForcedScale = settings.forcedScale
-        pendingHudMirroring = settings.hudMirroring
-        pendingKillOnDisconnect = settings.rawKillOnDisconnect
-        pendingAutoKillOemApps = settings.autoKillOemApps
-        pendingRaiseProjectionDuringCall = settings.raiseProjectionDuringCall
-        pendingAutoEnableHotspot = settings.autoEnableHotspot
-        pendingFakeSpeed = settings.fakeSpeed
-        pendingEnableVehicleFeatures = settings.enableVehicleFeatures
-        pendingSendVehicleTelemetry = settings.sendVehicleTelemetry
-        pendingShowVehicleOsd = settings.showVehicleOsd
-        pendingGalaSpeedVolume = settings.galaSpeedVolume
-        pendingDfmSpeedLock = settings.dfmSpeedLock
-        pendingDfmAutoRelock = settings.dfmAutoRelock
-        pendingDfmDrivingLatch = settings.dfmDrivingLatch
-        pendingDfmRemoteLockFeedback = settings.dfmRemoteLockFeedback
-        pendingDfmRemoteWindowClose = settings.dfmRemoteWindowClose
-        pendingDfmFollowMeHome = settings.dfmFollowMeHome
-        pendingDfmCeilingLightDelay = settings.dfmCeilingLightDelay
-        pendingDfmPowerSavingTime = settings.dfmPowerSavingTime
-        pendingUseLibusb = settings.useLibusb
-        pendingNarrowBandProfileCap = settings.narrowBandProfileCap
-        pendingDebugVideoLowLatency = settings.debugVideoLowLatency
-        pendingAllowExternalConfiguration = settings.allowExternalConfiguration
-        pendingKeepDummyVpnDuringSession = settings.keepDummyVpnDuringSession
-        pendingWifiConnectionMode = settings.wifiConnectionMode
-        pendingHelperConnectionStrategy = settings.helperConnectionStrategy
-        pendingWaitForWifi = settings.waitForWifiBeforeWifiDirect
-        pendingWaitForWifiTimeout = settings.waitForWifiTimeout
-        pendingBluetoothManagerServiceName = settings.bluetoothManagerServiceName
-        pendingNativeAaIgnoreExternalBt = settings.nativeAaIgnoreExternalBt
-        pendingExternalBtZbtTransport = settings.externalBtZbtTransport
-        pendingExternalBtBlinkTransport = settings.externalBtBlinkTransport
-        pendingNativeApTransport = settings.nativeApStrategy
-        pendingNativeDriverSelectionMode = NativeDriverSelectionPolicy.Mode.AUTO
-        pendingNativeDriverSelectionTimeout = NativeDriverSelectionPolicy.DEFAULT_TIMEOUT_SEC
-        pendingNativePreferredDeviceMac = ""
-        pendingWifiDirectBand = settings.wifiDirectBand
-        pendingWifiDirectStableIdentity = settings.wifiDirectStableIdentity
-        pendingWifiDirectGroupIdentity = settings.wifiDirectGroupIdentity
-        pendingWifiDirectIdentityUserSet = settings.wifiDirectIdentityUserSet
-        pendingStationStandDownMode = settings.stationStandDownMode
-        pendingHotspotBand = settings.hotspotBand
-        pendingFiveGhzChannel = settings.fiveGhzChannel
-        pendingHotspotSsid = settings.hotspotSsid
-        pendingHotspotPassword = settings.hotspotPassword
-        pendingHotspotInterface = settings.hotspotInterface
-        pendingInsetLeft = settings.insetLeft
-        pendingInsetTop = settings.insetTop
-        pendingInsetRight = settings.insetRight
-        pendingInsetBottom = settings.insetBottom
-
-        pendingMediaVolumeOffset = settings.mediaVolumeOffset
-        pendingGuidanceVolumeOffset = settings.guidanceVolumeOffset
-        pendingSystemVolumeOffset = settings.systemVolumeOffset
-        pendingHideBatteryLevel = settings.hideBatteryLevel
-        pendingHidePhoneSignal = settings.hidePhoneSignal
-        pendingHideClock = settings.hideClock
     }
 
     /**
      * Explain what the probe does, then run it off the main thread if the user agrees.
      *
-     * Asked rather than run on tap because the name alone does not say that it touches nothing. On
-     * a head unit that already refuses to connect, an unexplained "test" invites the fear that it
-     * will make things worse.
+     * Both modes open the vendor channel and send RequestInit, which may activate Android Auto
+     * handling on the module. Watch-only skips the additional reconnect command; confirmation
+     * keeps this diagnostic separate from automatic route selection.
      */
     private fun confirmAndRunZbtProbe() {
         // Same builder and theme as every other dialog here. A bare AlertDialog.Builder came up
@@ -698,36 +520,69 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    private fun setupToolbar() {
-        toolbar.setNavigationOnClickListener {
-            handleBackPress()
+    /** The phone Native AA prefers when several are paired. Needs BLUETOOTH_CONNECT on API 31+. */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun showPreferredDevicePicker() {
+        val currentPrefMac = pendingNativePreferredDeviceMac.orEmpty()
+        val bonded = BluetoothHelper.pairedDevicesOrEmpty(requireContext())
+        // Only a phone can be the preferred phone: a watch chosen here used to
+        // count as one everywhere. A stored non-phone is cleared with None.
+        val likelyPhones = bonded.filter {
+            BluetoothHelper.isLikelyPhone(it, preferredMac = currentPrefMac)
         }
 
-        val resetItem = toolbar.menu.add(0, RESET_ITEM_ID, 0, getString(R.string.reset_settings))
-        resetItem.setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
-        resetItem.setActionView(R.layout.layout_reset_button)
-
-        resetButton = resetItem.actionView?.findViewById(R.id.reset_button_widget)
-        resetButton?.contentDescription = getString(R.string.reset_settings)
-        resetButton?.setOnClickListener {
-            startResetSettings()
+        val options = mutableListOf<Pair<String, String>>()
+        options.add("" to getString(R.string.driver_none))
+        for (dev in likelyPhones) {
+            val name = dev.name ?: "Unknown"
+            options.add(dev.address to "$name (${dev.address})")
         }
+        val labels = options.map { it.second }.toTypedArray()
+        val selectedIdx = options.indexOfFirst { it.first.equals(currentPrefMac, ignoreCase = true) }.coerceAtLeast(0)
 
-        // Add the Save item with custom layout
-        val saveItem = toolbar.menu.add(0, SAVE_ITEM_ID, 1, getString(R.string.save))
-        saveItem.setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
-        saveItem.setActionView(R.layout.layout_save_button)
+        MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+            .setTitle(R.string.native_driver_preferred_device)
+            .setSingleChoiceItems(labels, selectedIdx) { dialog, which ->
+                dialog.dismiss()
+                pendingNativePreferredDeviceMac = options[which].first
+                checkChanges()
+                updateSettingsList()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
 
-        // Get the button from the action view
-        saveButton = saveItem.actionView?.findViewById(R.id.save_button_widget)
-        saveButton?.setOnClickListener {
-            saveSettings()
+    /** The Native AA wake list. Only a phone can answer the wake, so the list offers phones. */
+    private fun showWakeDevicePicker() {
+        if (!BluetoothHelper.canReadPairedDevices(requireContext())) {
+            wakeDevicePermissionLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+            return
         }
-
-        updateSaveButtonState()
+        val adapter = BluetoothHelper.getBluetoothAdapter(requireContext())
+        if (adapter == null || !adapter.isEnabled) {
+            if (adapter == null && BluetoothDevicePicker.showManufacturerDevices(requireContext())) return
+            // A unit whose phone pairs to an external module may have no adapter to turn on.
+            if (BluetoothHelper.externalBtEvidence != null) {
+                ToastUtils.showToast(requireContext(), getString(R.string.bt_external_module_no_picker), Toast.LENGTH_LONG, force = true)
+                return
+            }
+            wakeBluetoothEnableLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            return
+        }
+        val selected = pendingNativePokeBtMacs ?: settings.nativePokeBtMacs
+        BluetoothDevicePicker.show(requireContext(), R.string.select_bt_poke_device, selected, { device ->
+            BluetoothHelper.isLikelyPhone(
+                device, settings.nativePreferredDeviceMac, settings.lastConnectedNativeMac, requireContext()
+            )
+        }) { chosen ->
+            pendingNativePokeBtMacs = chosen
+            checkChanges()
+            updateSettingsList()
+        }
     }
 
     private fun handleBackPress() {
+        if (header?.handleBack() == true) return
         if (hasChanges) {
             MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
                 .setTitle(R.string.unsaved_changes)
@@ -754,8 +609,7 @@ class SettingsFragment : Fragment() {
     }
 
     private fun updateSaveButtonState() {
-        saveButton?.isEnabled = hasChanges
-        saveButton?.text = if (requiresRestart) getString(R.string.save_and_restart) else getString(R.string.save)
+        header?.setSaveState(enabled = hasChanges, needsReconnect = requiresRestart)
     }
 
     private fun saveSettings() {
@@ -763,7 +617,6 @@ class SettingsFragment : Fragment() {
         var audioSessionEnded = false
         val languageChanged = pendingAppLanguage != settings.appLanguage
 
-        pendingAdvancedSettings?.let { if (it != settings.isAdvancedSettingsActive) settings.isAdvancedSettingsActive = it }
         pendingUseGps?.let { if (it != settings.useGpsForNavigation) settings.useGpsForNavigation = it }
         pendingShowNavigationNotifications?.let { if (it != settings.showNavigationNotifications) settings.showNavigationNotifications = it }
         pendingSyncMediaSessionAaMetadata?.let { if (it != settings.syncMediaSessionWithAaMetadata) settings.syncMediaSessionWithAaMetadata = it }
@@ -808,6 +661,7 @@ class SettingsFragment : Fragment() {
         pendingEnableRotary?.let { if (it != settings.enableRotary) settings.enableRotary = it }
         pendingMediaKeyRouting?.let { if (it != settings.mediaKeyRouting) settings.mediaKeyRouting = it }
         pendingAudioLatencyMultiplier?.let { if (it != settings.audioLatencyMultiplier) settings.audioLatencyMultiplier = it }
+        pendingAudioTimeCorrectionMode?.let { if (it != settings.audioMatchingMode) settings.audioMatchingMode = it }
         pendingAudioQueueCapacity?.let { if (it != settings.audioQueueCapacity) settings.audioQueueCapacity = it }
         pendingShowToastMessages?.let { if (it != settings.showToastMessages) settings.showToastMessages = it }
         pendingScreenOrientation?.let { if (it != settings.screenOrientation) settings.screenOrientation = it }
@@ -842,61 +696,13 @@ class SettingsFragment : Fragment() {
         pendingAutoKillOemApps?.let { if (it != settings.autoKillOemApps) settings.autoKillOemApps = it }
         pendingRaiseProjectionDuringCall?.let { if (it != settings.raiseProjectionDuringCall) settings.raiseProjectionDuringCall = it }
         pendingAutoEnableHotspot?.let { if (it != settings.autoEnableHotspot) settings.autoEnableHotspot = it }
-        pendingFakeSpeed?.let { if (it != settings.fakeSpeed) settings.fakeSpeed = it }
-        pendingEnableVehicleFeatures?.let { if (it != settings.enableVehicleFeatures) settings.enableVehicleFeatures = it }
-        pendingSendVehicleTelemetry?.let { if (it != settings.sendVehicleTelemetry) settings.sendVehicleTelemetry = it }
-        pendingShowVehicleOsd?.let { if (it != settings.showVehicleOsd) settings.showVehicleOsd = it }
-        pendingGalaSpeedVolume?.let { if (it != settings.galaSpeedVolume) settings.galaSpeedVolume = it }
-
-        pendingDfmSpeedLock?.let {
-            if (it != settings.dfmSpeedLock) {
-                settings.dfmSpeedLock = it
-                TopwayCarState.writeDfmSetting(0x80, 2, if (it) 1 else 0)
-            }
-        }
-        pendingDfmAutoRelock?.let {
-            if (it != settings.dfmAutoRelock) {
-                settings.dfmAutoRelock = it
-                TopwayCarState.writeDfmSetting(0x80, 3, if (it) 1 else 0)
-            }
-        }
-        pendingDfmDrivingLatch?.let {
-            if (it != settings.dfmDrivingLatch) {
-                settings.dfmDrivingLatch = it
-                TopwayCarState.writeDfmSetting(0x89, 2, if (it) 1 else 0)
-            }
-        }
-        pendingDfmRemoteLockFeedback?.let {
-            if (it != settings.dfmRemoteLockFeedback) {
-                settings.dfmRemoteLockFeedback = it
-                TopwayCarState.writeDfmSetting(0x80, 4, it)
-            }
-        }
-        pendingDfmRemoteWindowClose?.let {
-            if (it != settings.dfmRemoteWindowClose) {
-                settings.dfmRemoteWindowClose = it
-                TopwayCarState.writeDfmSetting(0x80, 5, if (it) 1 else 0)
-            }
-        }
-        pendingDfmFollowMeHome?.let {
-            if (it != settings.dfmFollowMeHome) {
-                settings.dfmFollowMeHome = it
-                TopwayCarState.writeDfmSetting(0x89, 1, it)
-            }
-        }
-        pendingDfmCeilingLightDelay?.let {
-            if (it != settings.dfmCeilingLightDelay) {
-                settings.dfmCeilingLightDelay = it
-                TopwayCarState.writeDfmSetting(0x80, 0, it)
-            }
-        }
-        pendingDfmPowerSavingTime?.let {
-            if (it != settings.dfmPowerSavingTime) {
-                settings.dfmPowerSavingTime = it
-                TopwayCarState.writeDfmSetting(0x80, 1, it)
-            }
-        }
+        pendingAutoRestartWifi?.let { if (it != settings.autoRestartWifiWhenP2pStuck) settings.autoRestartWifiWhenP2pStuck = it }
         pendingUseLibusb?.let { if (it != settings.useLibusb) settings.useLibusb = it }
+        pendingListenForUsbDevices?.let {
+            if (it != settings.listenForUsbDevices) settings.listenForUsbDevices = it
+            Settings.syncListenForUsbDevicesToDeviceStorage(requireContext(), it)
+            Settings.setUsbAttachedActivityEnabled(requireContext(), it)
+        }
         pendingNarrowBandProfileCap?.let { if (it != settings.narrowBandProfileCap) settings.narrowBandProfileCap = it }
         pendingDebugVideoLowLatency?.let { if (it != settings.debugVideoLowLatency) settings.debugVideoLowLatency = it }
         pendingAllowExternalConfiguration?.let { if (it != settings.allowExternalConfiguration) settings.allowExternalConfiguration = it }
@@ -911,10 +717,14 @@ class SettingsFragment : Fragment() {
         pendingNativeAaIgnoreExternalBt?.let { if (it != settings.nativeAaIgnoreExternalBt) settings.nativeAaIgnoreExternalBt = it }
         pendingExternalBtZbtTransport?.let { if (it != settings.externalBtZbtTransport) settings.externalBtZbtTransport = it }
         pendingExternalBtBlinkTransport?.let { if (it != settings.externalBtBlinkTransport) settings.externalBtBlinkTransport = it }
+        pendingExternalBtZjSocketTransport?.let { if (it != settings.externalBtZjSocketTransport) settings.externalBtZjSocketTransport = it }
+        applyPendingEsp32Relay()
         pendingNativeApTransport?.let { if (it != settings.nativeApStrategy) settings.nativeApStrategy = it }
         pendingNativeDriverSelectionMode?.let { if (it != settings.nativeDriverSelectionMode) settings.nativeDriverSelectionMode = it }
         pendingNativeDriverSelectionTimeout?.let { if (it != settings.nativeDriverSelectionTimeoutSec) settings.nativeDriverSelectionTimeoutSec = it }
         pendingNativePreferredDeviceMac?.let { if (it != settings.nativePreferredDeviceMac) settings.nativePreferredDeviceMac = it }
+        pendingNativePokeBtMacs?.let { if (it != settings.nativePokeBtMacs) settings.nativePokeBtMacs = it }
+        pendingNativePokeAllPaired?.let { if (it != settings.nativePokeAllPairedDevices) settings.nativePokeAllPairedDevices = it }
         pendingWifiDirectBand?.let { if (it != settings.wifiDirectBand) settings.wifiDirectBand = it }
         pendingWifiDirectStableIdentity?.let { if (it != settings.wifiDirectStableIdentity) settings.wifiDirectStableIdentity = it }
         // The pair is written whole, null included, so a Reset really does hand the choice back.
@@ -993,106 +803,7 @@ class SettingsFragment : Fragment() {
 
     private fun checkChanges() {
         // Check for any changes
-        val anyChange = pendingAdvancedSettings != settings.isAdvancedSettingsActive ||
-                        pendingUseGps != settings.useGpsForNavigation ||
-                        pendingShowNavigationNotifications != settings.showNavigationNotifications ||
-                        pendingSyncMediaSessionAaMetadata != settings.syncMediaSessionWithAaMetadata ||
-                        pendingAutoResumePlaybackOnReconnect != settings.autoResumePlaybackOnReconnect ||
-                        pendingResolution != settings.resolutionId ||
-                        pendingDpi != settings.dpiPixelDensity ||
-                        pendingPixelAspectRatioE4 != settings.pixelAspectRatioE4 ||
-                        pendingStaticBSSID != settings.staticBSSID ||
-                        pendingStaticP2pBSSID != settings.staticP2pBSSID ||
-                        pendingFullscreenMode != settings.fullscreenMode ||
-                        pendingViewMode != settings.viewMode ||
-                        pendingForceSoftware != settings.forceSoftwareDecoding ||
-                        pendingSoftwareVideoDecoder != settings.softwareVideoDecoder ||
-                        pendingVideoCodec != settings.videoCodec ||
-                        pendingFpsLimit != settings.fpsLimit ||
-                        pendingBluetoothAddress != settings.bluetoothAddress ||
-                        pendingBluetoothAnnounceSkip != BluetoothAnnouncePolicy.isSkip(settings.bluetoothAnnounceMode) ||
-                        pendingEnableAudioSink != settings.enableAudioSink ||
-                        pendingStaticAudioFocus != settings.staticAudioFocus ||
-                        pendingPlaybackFocusMode != settings.playbackFocusMode ||
-                        pendingUseAacAudio != settings.useAacAudio ||
-                        pendingUseAAudioOutput != settings.useAAudioOutput ||
-                        pendingAttachHwDspEqualizer != settings.attachHwDspEqualizer ||
-                        pendingMicInputSource != settings.micInputSource ||
-                        pendingEnableRotary != settings.enableRotary ||
-                        pendingMediaKeyRouting != settings.mediaKeyRouting ||
-                        pendingAudioLatencyMultiplier != settings.audioLatencyMultiplier ||
-                        pendingAudioQueueCapacity != settings.audioQueueCapacity ||
-                        pendingShowToastMessages != settings.showToastMessages ||
-                        pendingScreenOrientation != settings.screenOrientation ||
-                        pendingAppLanguage != settings.appLanguage ||
-                        pendingEnableCarLauncher != settings.enableCarLauncher ||
-                        pendingEnableFloatingButton != settings.enableFloatingButton ||
-                        pendingFloatingButtonConnectionStatusMode != settings.floatingButtonConnectionStatusMode ||
-                        pendingFloatingButtonDisconnectedOpacityPercent != settings.floatingButtonDisconnectedOpacityPercent ||
-                        pendingFloatingButtonSizeDp != settings.floatingButtonSizeDp ||
-                        pendingFloatingButtonOpacityPercent != settings.floatingButtonOpacityPercent ||
-                        pendingFloatingButtonXPercent != settings.floatingButtonXPercent ||
-                        pendingFloatingButtonYPercent != settings.floatingButtonYPercent ||
-                        pendingAaExitAction != settings.rawAaExitAction ||
-                        pendingVideoFitMode != settings.videoFitMode ||
-                        pendingForcedScale != settings.forcedScale ||
-                        pendingHudMirroring != settings.hudMirroring ||
-                        pendingInsetLeft != settings.insetLeft ||
-                        pendingInsetTop != settings.insetTop ||
-                        pendingInsetRight != settings.insetRight ||
-                        pendingInsetBottom != settings.insetBottom ||
-                        pendingMediaVolumeOffset != settings.mediaVolumeOffset ||
-                        pendingGuidanceVolumeOffset != settings.guidanceVolumeOffset ||
-                        pendingSystemVolumeOffset != settings.systemVolumeOffset ||
-                        pendingKillOnDisconnect != settings.rawKillOnDisconnect ||
-                        pendingAutoKillOemApps != settings.autoKillOemApps ||
-                        pendingRaiseProjectionDuringCall != settings.raiseProjectionDuringCall ||
-                        pendingAutoEnableHotspot != settings.autoEnableHotspot ||
-                        pendingFakeSpeed != settings.fakeSpeed ||
-                        pendingEnableVehicleFeatures != settings.enableVehicleFeatures ||
-                        pendingSendVehicleTelemetry != settings.sendVehicleTelemetry ||
-                        pendingShowVehicleOsd != settings.showVehicleOsd ||
-                        pendingGalaSpeedVolume != settings.galaSpeedVolume ||
-                        pendingDfmSpeedLock != settings.dfmSpeedLock ||
-                        pendingDfmAutoRelock != settings.dfmAutoRelock ||
-                        pendingDfmDrivingLatch != settings.dfmDrivingLatch ||
-                        pendingDfmRemoteLockFeedback != settings.dfmRemoteLockFeedback ||
-                        pendingDfmRemoteWindowClose != settings.dfmRemoteWindowClose ||
-                        pendingDfmFollowMeHome != settings.dfmFollowMeHome ||
-                        pendingDfmCeilingLightDelay != settings.dfmCeilingLightDelay ||
-                        pendingDfmPowerSavingTime != settings.dfmPowerSavingTime ||
-                        pendingWifiConnectionMode != settings.wifiConnectionMode ||
-                        pendingHelperConnectionStrategy != settings.helperConnectionStrategy ||
-                        pendingWaitForWifi != settings.waitForWifiBeforeWifiDirect ||
-                        pendingWaitForWifiTimeout != settings.waitForWifiTimeout ||
-                        pendingBluetoothManagerServiceName != settings.bluetoothManagerServiceName ||
-                        pendingNativeAaIgnoreExternalBt != settings.nativeAaIgnoreExternalBt ||
-                        pendingExternalBtZbtTransport != settings.externalBtZbtTransport ||
-                        pendingExternalBtBlinkTransport != settings.externalBtBlinkTransport ||
-                        pendingNativeApTransport != settings.nativeApStrategy ||
-                        pendingNativeDriverSelectionMode != settings.nativeDriverSelectionMode ||
-                        pendingNativeDriverSelectionTimeout != settings.nativeDriverSelectionTimeoutSec ||
-                        pendingNativePreferredDeviceMac != settings.nativePreferredDeviceMac ||
-                        pendingWifiDirectBand != settings.wifiDirectBand ||
-                        pendingWifiDirectStableIdentity != settings.wifiDirectStableIdentity ||
-                        pendingWifiDirectIdentityUserSet != settings.wifiDirectIdentityUserSet ||
-                        pendingWifiDirectGroupIdentity != settings.wifiDirectGroupIdentity ||
-                        pendingStationStandDownMode != settings.stationStandDownMode ||
-                        pendingHotspotBand != settings.hotspotBand ||
-                        pendingFiveGhzChannel != settings.fiveGhzChannel ||
-                        pendingHotspotSsid != settings.hotspotSsid ||
-                        pendingHotspotPassword != settings.hotspotPassword ||
-                        pendingHotspotInterface != settings.hotspotInterface ||
-                        pendingUseLibusb != settings.useLibusb ||
-                        pendingNarrowBandProfileCap != settings.narrowBandProfileCap ||
-                        pendingDebugVideoLowLatency != settings.debugVideoLowLatency ||
-                        pendingAllowExternalConfiguration != settings.allowExternalConfiguration ||
-                        pendingKeepDummyVpnDuringSession != settings.keepDummyVpnDuringSession ||
-                        pendingHideBatteryLevel != settings.hideBatteryLevel ||
-                        pendingHidePhoneSignal != settings.hidePhoneSignal ||
-                        pendingHideClock != settings.hideClock
-
-        hasChanges = anyChange
+        hasChanges = pending.differsFrom(settings) || esp32RelayChangePending()
 
         // Check for restart requirement
         requiresRestart = pendingResolution != settings.resolutionId ||
@@ -1113,6 +824,7 @@ class SettingsFragment : Fragment() {
                           pendingUseAAudioOutput != settings.useAAudioOutput ||
                           pendingAttachHwDspEqualizer != settings.attachHwDspEqualizer ||
                           pendingAudioLatencyMultiplier != settings.audioLatencyMultiplier ||
+                          pendingAudioTimeCorrectionMode != settings.audioMatchingMode ||
                           pendingAudioQueueCapacity != settings.audioQueueCapacity ||
                           pendingInsetLeft != settings.insetLeft ||
                           pendingInsetTop != settings.insetTop ||
@@ -1152,6 +864,7 @@ class SettingsFragment : Fragment() {
         val app = App.provide(requireContext())
         val scrollState = settingsRecyclerView.layoutManager?.onSaveInstanceState()
         val items = mutableListOf<SettingItem>()
+        scopeNotice()?.let { items.add(it) }
 
         // --- General Settings ---
         items.add(SettingItem.CategoryHeader("general", R.string.category_general))
@@ -1160,6 +873,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "autoOptimize",
             nameResId = R.string.auto_optimize,
+            helpResId = R.string.auto_optimize_help,
             value = getString(R.string.auto_optimize_desc),
             onClick = { _ ->
                 onboardingLauncher.launch(Intent(requireContext(), OnboardingActivity::class.java))
@@ -1184,6 +898,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "connectionMode",
             nameResId = R.string.connection_mode,
+            helpResId = R.string.connection_mode_help,
             value = connectionModesLabel(),
             onClick = { showConnectionModeDialog() }
         ))
@@ -1235,15 +950,56 @@ class SettingsFragment : Fragment() {
             }
         ))
 
-
+        // In General, not Wireless: this address is announced as carAddress in every connection mode.
+        // The checkbox trades hands-free calls for the phone's Media audio, on USB sessions only.
+        val btAddress = pendingBluetoothAddress.orEmpty()
+        val keepMediaAudio = pendingBluetoothAnnounceSkip ?: false
+        val btAddressValue = btAddress.ifEmpty { getString(R.string.not_set) }
+        items.add(SettingItem.SettingEntry(
+            stableId = "bluetoothAddress",
+            nameResId = R.string.bluetooth_address_s,
+            descriptionResId = R.string.bluetooth_address_summary,
+            helpResId = R.string.bluetooth_address_help,
+            value = if (keepMediaAudio) "$btAddressValue · ${getString(R.string.usb_keep_phone_media_audio)}" else btAddressValue,
+            searchKeywords = "bluetooth mac address car identity hands-free calls qr usb media audio a2dp",
+            onClick = { _ ->
+                DialogUtils.showTextInputDialogWithMessage(
+                    requireContext(),
+                    R.string.enter_bluetooth_mac,
+                    R.string.bluetooth_address_message,
+                    btAddress,
+                    DialogUtils.Checkbox(
+                        R.string.usb_keep_phone_media_audio,
+                        R.string.usb_keep_phone_media_audio_description,
+                        keepMediaAudio
+                    ),
+                    { newVal, keep ->
+                        pendingBluetoothAnnounceSkip = keep
+                        // Validated at entry, for the reason the static BSSID row records: an
+                        // address that is not MAC-shaped is announced verbatim and fails much later.
+                        val trimmed = newVal.trim()
+                        when {
+                            trimmed.isEmpty() -> pendingBluetoothAddress = ""
+                            SoftApBssidPolicy.isUsable(trimmed) -> pendingBluetoothAddress = trimmed
+                            else -> ToastUtils.showToast(
+                                requireContext(), R.string.invalid_bluetooth_address, Toast.LENGTH_LONG, force = true
+                            )
+                        }
+                        checkChanges()
+                        updateSettingsList()
+                    }
+                )
+            }
+        ))
 
         items.add(SettingItem.ToggleSettingEntry(
-            stableId = "showToastMessages",
-            nameResId = R.string.show_toast_messages,
-            descriptionResId = R.string.show_toast_messages_description,
-            isChecked = pendingShowToastMessages ?: true,
+            stableId = "listenForUsbDevices",
+            nameResId = R.string.listen_for_usb_attach_label,
+            descriptionResId = R.string.listen_for_usb_attach_summary,
+            helpResId = R.string.listen_for_usb_attach_description,
+            isChecked = pendingListenForUsbDevices ?: true,
             onCheckedChanged = { isChecked ->
-                pendingShowToastMessages = isChecked
+                pendingListenForUsbDevices = isChecked
                 checkChanges()
                 updateSettingsList()
             }
@@ -1254,6 +1010,7 @@ class SettingsFragment : Fragment() {
                 stableId = "useLibusb",
                 nameResId = R.string.use_libusb,
                 descriptionResId = R.string.use_libusb_description,
+                helpResId = R.string.use_libusb_help,
                 isChecked = pendingUseLibusb ?: false,
                 onCheckedChanged = { isChecked ->
                     pendingUseLibusb = isChecked
@@ -1263,31 +1020,21 @@ class SettingsFragment : Fragment() {
             ))
         }
 
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "showToastMessages",
+            nameResId = R.string.show_toast_messages,
+            descriptionResId = R.string.show_toast_messages_description,
+            helpResId = R.string.show_toast_messages_help,
+            isChecked = pendingShowToastMessages ?: true,
+            onCheckedChanged = { isChecked ->
+                pendingShowToastMessages = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
         // --- Wireless Connection ---
         items.add(SettingItem.CategoryHeader("wirelessConnection", R.string.category_wireless))
-
-        if (Build.VERSION.SDK_INT >= 26) {
-            items.add(SettingItem.SettingEntry(
-                stableId = "wifiScanControl",
-                nameResId = R.string.wifi_scan_title,
-                value = wifiScanSummary(),
-                // The row title does not name Shizuku; let the settings search find it.
-                searchKeywords = "Shizuku",
-                onClick = { _ ->
-                    // The sub-screen applies immediately; do not silently lose unsaved controls
-                    // in this screen when navigation recreates its view on return.
-                    if (hasChanges) MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.unsaved_changes)
-                        .setMessage(R.string.unsaved_changes_message)
-                        .setPositiveButton(R.string.discard) { _, _ ->
-                            findNavController().navigate(R.id.wifiScanSettingsFragment)
-                        }
-                        .setNegativeButton(R.string.cancel, null)
-                        .show()
-                    else findNavController().navigate(R.id.wifiScanSettingsFragment)
-                }
-            ))
-        }
 
         // Add 2.4GHz Warning Banner
         items.add(SettingItem.InfoBanner(
@@ -1313,6 +1060,7 @@ class SettingsFragment : Fragment() {
             nameResId = R.string.wireless_mode,
             options = wirelessModeOptions,
             selectedIndex = wirelessSelectedIndex,
+            helpResId = R.string.wireless_mode_description,
             onOptionSelected = { index ->
                 val newMode = when (index) {
                     0 -> WifiLauncherMode.HELPER // Helper
@@ -1341,6 +1089,7 @@ class SettingsFragment : Fragment() {
             items.add(SettingItem.SegmentedButtonSettingEntry(
                 stableId = "nativeApTransport",
                 nameResId = R.string.native_ap_transport,
+                helpResId = R.string.native_ap_transport_help,
                 options = listOf(
                     getString(R.string.native_ap_transport_wifi_direct),
                     getString(R.string.native_ap_transport_hotspot)
@@ -1360,11 +1109,6 @@ class SettingsFragment : Fragment() {
             ))
 
             if (pendingNativeTransport() == NativeTransport.HOTSPOT) {
-                items.add(SettingItem.InfoBanner(
-                    stableId = "nativeApTransportHint",
-                    textResId = R.string.native_ap_transport_hint
-                ))
-
                 // This route reads autoEnableHotspot in two places - SoftApCredentialsProvider
                 // switches the access point on when none is found, and UserExitHotspotPolicy
                 // decides from it whether a user exit takes the network down - so the toggle
@@ -1387,6 +1131,7 @@ class SettingsFragment : Fragment() {
                 items.add(SettingItem.SettingEntry(
                     stableId = "hotspotSsidOverride",
                     nameResId = R.string.hotspot_ssid_override,
+                    helpResId = R.string.hotspot_ssid_override_help,
                     value = manualSsid.ifEmpty { getString(R.string.auto) },
                     searchKeywords = getString(R.string.connection_issue_remedy_hotspot_query),
                     onClick = { _ ->
@@ -1408,6 +1153,7 @@ class SettingsFragment : Fragment() {
                 items.add(SettingItem.SettingEntry(
                     stableId = "hotspotPasswordOverride",
                     nameResId = R.string.hotspot_password_override,
+                    helpResId = R.string.hotspot_password_override_help,
                     value = if (manualPassword.isEmpty()) getString(R.string.auto) else "\u2022".repeat(manualPassword.length),
                     searchKeywords = getString(R.string.connection_issue_remedy_hotspot_query),
                     onClick = { _ ->
@@ -1429,6 +1175,7 @@ class SettingsFragment : Fragment() {
                 items.add(SettingItem.SettingEntry(
                     stableId = "hotspotInterfaceOverride",
                     nameResId = R.string.hotspot_interface_override,
+                    helpResId = R.string.hotspot_interface_override_help,
                     value = manualInterface.ifEmpty { getString(R.string.auto) },
                     onClick = { _ ->
                         DialogUtils.showTextInputDialogWithMessage(
@@ -1452,6 +1199,7 @@ class SettingsFragment : Fragment() {
                 items.add(SettingItem.SettingEntry(
                     stableId = "projectionSetupQr",
                     nameResId = R.string.native_aa_setup_qr_title,
+                    helpResId = R.string.native_aa_setup_qr_help,
                     value = getString(R.string.native_aa_setup_qr_description),
                     onClick = { _ -> ProjectionSetupQrDialog.show(requireContext()) }
                 ))
@@ -1478,191 +1226,25 @@ class SettingsFragment : Fragment() {
                 if (pendingP2pBandPreference() != P2pBandPreference.FORCE_2_4GHZ) {
                     addFiveGhzChannelSetting(items)
                 }
+                addAutoRestartWifiSetting(items)
 
                 addWifiDirectIdentitySettings(items)
                 addStationStandDownSetting(items)
-            }
-
-            if (ExternalBtTransportPolicy.usesExternalModule(pendingExternalBtRoute())) {
-                items.add(SettingItem.InfoBanner(
-                    stableId = "externalBtModuleControlsHint",
-                    textResId = R.string.external_bt_module_controls_hint
-                ))
-                settings.lastExternalModulePhoneMac.takeIf { it.isNotBlank() }?.let { phoneMac ->
-                    items.add(SettingItem.SettingEntry(
-                        stableId = "externalBtModuleLastPhone",
-                        nameResId = R.string.external_bt_module_last_phone,
-                        value = phoneMac,
-                        onClick = { }
-                    ))
-                }
-            } else {
-            // Multi-Driver Selection settings for Native AA
-            val currentDriverMode = pendingNativeDriverSelectionMode ?: NativeDriverSelectionPolicy.Mode.AUTO
-            items.add(SettingItem.SegmentedButtonSettingEntry(
-                stableId = "nativeDriverSelectionMode",
-                nameResId = R.string.native_driver_selection_title,
-                options = listOf(
-                    getString(R.string.native_driver_selection_mode_off),
-                    getString(R.string.native_driver_selection_mode_auto),
-                    getString(R.string.native_driver_selection_mode_always)
-                ),
-                selectedIndex = currentDriverMode.id,
-                onOptionSelected = { index ->
-                    pendingNativeDriverSelectionMode = NativeDriverSelectionPolicy.Mode.fromId(index)
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-
-            if (currentDriverMode != NativeDriverSelectionPolicy.Mode.DISABLED) {
-                val currentTimeout = pendingNativeDriverSelectionTimeout ?: NativeDriverSelectionPolicy.DEFAULT_TIMEOUT_SEC
-                items.add(SettingItem.SliderSettingEntry(
-                    stableId = "nativeDriverSelectionTimeout",
-                    nameResId = R.string.native_driver_selection_timeout,
-                    value = "${currentTimeout}s",
-                    sliderValue = currentTimeout.toFloat(),
-                    valueFrom = NativeDriverSelectionPolicy.MIN_TIMEOUT_SEC.toFloat(),
-                    valueTo = NativeDriverSelectionPolicy.MAX_TIMEOUT_SEC.toFloat(),
-                    stepSize = 1f,
-                    onValueChanged = { newVal ->
-                        pendingNativeDriverSelectionTimeout = newVal.toInt()
-                        checkChanges()
-                    }
-                ))
-
-                val currentPrefMac = pendingNativePreferredDeviceMac.orEmpty()
-                val adapter = BluetoothHelper.getBluetoothAdapter(requireContext())
-                val bonded = adapter?.bondedDevices?.toList() ?: emptyList()
-                val prefDeviceName = bonded.firstOrNull { it.address.equals(currentPrefMac, ignoreCase = true) }?.name
-                    ?: if (currentPrefMac.isNotEmpty()) currentPrefMac else getString(R.string.driver_none)
-
-                items.add(SettingItem.SettingEntry(
-                    stableId = "nativePreferredDevice",
-                    nameResId = R.string.native_driver_preferred_device,
-                    value = prefDeviceName,
-                    onClick = { _ ->
-                        // Only a phone can be the preferred phone: a watch chosen here used to
-                        // count as one everywhere. A stored non-phone is cleared with None.
-                        val likelyPhones = bonded.filter {
-                            BluetoothHelper.isLikelyPhone(it, preferredMac = currentPrefMac)
-                        }
-
-                        val options = mutableListOf<Pair<String, String>>()
-                        options.add("" to getString(R.string.driver_none))
-                        likelyPhones.forEach { dev ->
-                            val name = dev.name ?: "Unknown"
-                            options.add(dev.address to "$name (${dev.address})")
-                        }
-                        val labels = options.map { it.second }.toTypedArray()
-                        val selectedIdx = options.indexOfFirst { it.first.equals(currentPrefMac, ignoreCase = true) }.coerceAtLeast(0)
-
-                        MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                            .setTitle(R.string.native_driver_preferred_device)
-                            .setSingleChoiceItems(labels, selectedIdx) { dialog, which ->
-                                dialog.dismiss()
-                                pendingNativePreferredDeviceMac = options[which].first
-                                checkChanges()
-                                updateSettingsList()
-                            }
-                            .setNegativeButton(R.string.cancel, null)
-                            .show()
-                    }
-                ))
-            }
-
-            val currentServiceName = pendingBluetoothManagerServiceName ?: "bluetooth_manager"
-            items.add(SettingItem.SettingEntry(
-                stableId = "bluetoothAdapterServiceName",
-                nameResId = R.string.bluetooth_adapter_label,
-                value = BluetoothHelper.getAdapterDescription(requireContext(), currentServiceName),
-                onClick = { _ ->
-                    val serviceNames = BluetoothHelper.listBluetoothServices()
-                    val displayNames = serviceNames.map { name ->
-                        BluetoothHelper.getAdapterDescription(requireContext(), name)
-                    }.toTypedArray()
-
-                    val selectedIndex = serviceNames.indexOf(currentServiceName).coerceAtLeast(0)
-
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.select_bt_adapter)
-                        .setSingleChoiceItems(displayNames, selectedIndex) { dialog, which ->
-                            dialog.dismiss()
-                            pendingBluetoothManagerServiceName = serviceNames[which]
-                            checkChanges()
-                            updateSettingsList()
-                        }
-                        .show()
-                }
-            ))
-
-            // Only where the detection has fired: everywhere else this governs a gate that never
-            // closes, and a switch that changes nothing is what sends people down a wrong
-            // diagnosis. The evidence is a lazy, so asking on every rebuild costs one field read.
-            // FYT module evidence closes the same gate, so it must offer the same way out for a
-            // unit whose phone really pairs with the Android radio.
-            if (BluetoothHelper.externalBtEvidence != null || BluetoothHelper.fytModuleEvidence != null) {
-                items.add(SettingItem.ToggleSettingEntry(
-                    stableId = "nativeAaIgnoreExternalBt",
-                    nameResId = R.string.native_aa_ignore_external_bt,
-                    descriptionResId = R.string.native_aa_ignore_external_bt_description,
-                    isChecked = pendingNativeAaIgnoreExternalBt ?: settings.nativeAaIgnoreExternalBt,
-                    searchKeywords = "external bluetooth module rfcomm override compatibility anyway",
-                    onCheckedChanged = { isChecked ->
-                        pendingNativeAaIgnoreExternalBt = isChecked
-                        checkChanges()
-                        updateSettingsList()
-                    }
-                ))
-            }
-
-            // An action, not a switch: the wake's cost is a property of this unit's own Bluetooth
-            // stack, which is measured rather than asked. What a user can do is ask for the
-            // measurement again, which is the only way back for a unit condemned by one reading.
-            items.add(SettingItem.SettingEntry(
-                stableId = "nativeAaWakeRemeasure",
-                nameResId = R.string.native_aa_wake_remeasure,
-                value = getString(
-                    when (NativeAaWakeDamagePolicy.Verdict.of(settings.nativeAaWakeDamageVerdict)) {
-                        NativeAaWakeDamagePolicy.Verdict.UNKNOWN -> R.string.native_aa_wake_verdict_unmeasured
-                        NativeAaWakeDamagePolicy.Verdict.SAFE -> R.string.native_aa_wake_verdict_safe
-                        NativeAaWakeDamagePolicy.Verdict.DESTRUCTIVE -> R.string.native_aa_wake_verdict_destructive
-                    }
-                ),
-                searchKeywords = "bluetooth wake poke hands-free handsfree link reset measure again",
-                onClick = { _ ->
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.native_aa_wake_remeasure)
-                        .setMessage(R.string.native_aa_wake_remeasure_confirm)
-                        .setPositiveButton(android.R.string.ok) { _, _ ->
-                            settings.nativeAaWakeDamageVerdict = 0
-                            settings.nativeAaRadioCycleVerdict = 0
-                            settings.nativeAaWakeArmingsWithoutSession = 0
-                            ToastUtils.showToast(
-                                requireContext(),
-                                R.string.native_aa_wake_remeasure_done,
-                                Toast.LENGTH_LONG,
-                                force = true
-                            )
-                            updateSettingsList()
-                        }
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show()
-                }
-            ))
             }
 
             // Rendering it here is half the gate: AapService re-tests the connection mode before
             // acting on it, because a preference turned on under Native AA and then hidden by a
             // mode change would otherwise put a blackholing tun on a USB session. The other half
             // is DummyVpnPolicy.shouldStartForSession.
-            if (VpnControl.isVpnAvailable()) {
+            if (VpnControl.isVpnAvailable() &&
+                com.andrerinas.openheadunit.utils.DummyVpnPolicy.supportsSessionVpn(Build.VERSION.SDK_INT)) {
                 items.add(SettingItem.ToggleSettingEntry(
                     stableId = "keepDummyVpnDuringSession",
                     // Through VpnControl, not R: this copy lives in the github flavor's
                     // resources so it is absent from the Play Store build entirely.
                     nameResId = VpnControl.toggleNameRes,
                     descriptionResId = VpnControl.toggleDescriptionRes,
+                    helpResId = VpnControl.toggleHelpRes.takeIf { it != 0 },
                     isChecked = pendingKeepDummyVpnDuringSession ?: settings.keepDummyVpnDuringSession,
                     searchKeywords = "vpn offline tun stutter dropout audio video 2.4 ghz network scan",
                     onCheckedChanged = { isChecked ->
@@ -1688,61 +1270,12 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        // Only where FYT's blink daemon relays the BLINK module's Android Auto channel. Needs root.
-        val blinkEnabled = pendingExternalBtBlinkTransport ?: settings.externalBtBlinkTransport
-        if (ExternalBtTransportPolicy.showBlinkToggle(BluetoothHelper.fytModuleEvidence, blinkEnabled)) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "externalBtBlinkTransport",
-                nameResId = R.string.external_bt_blink_transport,
-                descriptionResId = R.string.external_bt_blink_transport_description,
-                isChecked = blinkEnabled,
-                searchKeywords = "fyt blink duduauto dudu carlink external bluetooth module transport auto_serial",
-                onCheckedChanged = { isChecked ->
-                    pendingExternalBtBlinkTransport = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-        }
-
-        // Only on units whose Bluetooth is an external module, where the native route is refused
-        // outright and this is the one thing that might change that. Everywhere else it would be an
-        // action with no meaning.
-        //
-        // Deliberately outside the Native AA block: the reporters who need this are on units where
-        // that mode does not work, so requiring them to select it first would hide the diagnostic
-        // behind the very setting it is diagnosing.
-        // Not on FYT module units, which have no ZLink daemon; the route refuses ZBT there anyway.
-        // Still shown while on, so a toggle left over from before can be turned off.
-        val zbtChecked = pendingExternalBtZbtTransport ?: settings.externalBtZbtTransport
-        if (BluetoothHelper.externalBtEvidence != null && (BluetoothHelper.fytModuleEvidence == null || zbtChecked)) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "externalBtZbtTransport",
-                nameResId = R.string.external_bt_transport,
-                descriptionResId = R.string.external_bt_transport_description,
-                isChecked = pendingExternalBtZbtTransport ?: settings.externalBtZbtTransport,
-                searchKeywords = "zbt zlink external bluetooth module transport handshake vendor daemon",
-                onCheckedChanged = { isChecked ->
-                    pendingExternalBtZbtTransport = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-
-            items.add(SettingItem.SettingEntry(
-                stableId = "zbtProbe",
-                nameResId = R.string.zbt_probe_title,
-                value = zbtProbeResult ?: getString(R.string.zbt_probe_idle),
-                searchKeywords = "zbt zlink external bluetooth module probe test vendor daemon rfcomm",
-                onClick = { _ -> confirmAndRunZbtProbe() }
-            ))
-        }
-
         // Sub-setting for Headunit Server (Manual vs Auto)
         if (pendingWifiConnectionMode == WifiLauncherMode.MANUAL || pendingWifiConnectionMode == WifiLauncherMode.AUTO) {
             items.add(SettingItem.SegmentedButtonSettingEntry(
                 stableId = "serverModeSelection",
                 nameResId = R.string.server_mode_label,
+                helpResId = R.string.server_mode_help,
                 options = listOf(getString(R.string.server_mode_manual), getString(R.string.server_mode_auto)),
                 selectedIndex = if (pendingWifiConnectionMode == WifiLauncherMode.MANUAL) 0 else 1,
                 onOptionSelected = { index ->
@@ -1766,6 +1299,7 @@ class SettingsFragment : Fragment() {
                 stableId = "helperStrategy",
                 nameResId = R.string.helper_strategy_label,
                 value = helperStrategies.getOrElse(currentStrategyId) { "" },
+                helpResId = R.string.helper_strategy_help,
                 onClick = {
                     MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
                         .setTitle(R.string.helper_strategy_label)
@@ -1794,7 +1328,8 @@ class SettingsFragment : Fragment() {
                 items.add(SettingItem.ToggleSettingEntry(
                     stableId = "waitForWifi",
                     nameResId = R.string.wait_for_wifi,
-                    descriptionResId = R.string.wait_for_wifi_description,
+                    descriptionResId = R.string.wait_for_wifi_summary,
+                    helpResId = R.string.wait_for_wifi_description,
                     isChecked = pendingWaitForWifi ?: false,
                     onCheckedChanged = { isChecked ->
                         pendingWaitForWifi = isChecked
@@ -1807,6 +1342,7 @@ class SettingsFragment : Fragment() {
                     items.add(SettingItem.SliderSettingEntry(
                         stableId = "waitForWifiTimeout",
                         nameResId = R.string.wait_for_wifi_timeout,
+                        helpResId = R.string.wait_for_wifi_timeout_help,
                         value = "${pendingWaitForWifiTimeout}s",
                         sliderValue = (pendingWaitForWifiTimeout ?: 10).toFloat(),
                         valueFrom = 5f,
@@ -1846,6 +1382,7 @@ class SettingsFragment : Fragment() {
             items.add(SettingItem.SettingEntry(
                 stableId = "staticBSSID",
                 nameResId = R.string.static_bssid_title,
+                helpResId = R.string.static_bssid_help,
                 searchKeywords = "bssid mac address wifi direct group access point hotspot",
                 value = if (bssid == "0" || bssid == null) getString(R.string.auto) else bssid,
                 onClick = { _ ->
@@ -1881,568 +1418,34 @@ class SettingsFragment : Fragment() {
             ))
         }
 
-
-        // Ungated, unlike the static BSSID above: this address is announced as carAddress in
-        // every connection mode, and the setup QR's own refusal deep-links here by searching for
-        // this row's title, which bypasses the Basic and Advanced tiers but not a construction gate.
-        // The checkbox trades hands-free calls for the phone's Media audio, on USB sessions only.
-        val btAddress = pendingBluetoothAddress.orEmpty()
-        val keepMediaAudio = pendingBluetoothAnnounceSkip ?: false
-        val btAddressValue = btAddress.ifEmpty { getString(R.string.not_set) }
-        items.add(SettingItem.SettingEntry(
-            stableId = "bluetoothAddress",
-            nameResId = R.string.bluetooth_address_s,
-            value = if (keepMediaAudio) "$btAddressValue · ${getString(R.string.usb_keep_phone_media_audio)}" else btAddressValue,
-            searchKeywords = "bluetooth mac address car identity hands-free calls qr usb media audio a2dp",
-            onClick = { _ ->
-                DialogUtils.showTextInputDialogWithMessage(
-                    requireContext(),
-                    R.string.enter_bluetooth_mac,
-                    R.string.bluetooth_address_message,
-                    btAddress,
-                    DialogUtils.Checkbox(
-                        R.string.usb_keep_phone_media_audio,
-                        R.string.usb_keep_phone_media_audio_description,
-                        keepMediaAudio
-                    ),
-                    { newVal, keep ->
-                        pendingBluetoothAnnounceSkip = keep
-                        // Validated at entry, for the reason the static BSSID row records: an
-                        // address that is not MAC-shaped is announced verbatim and fails much later.
-                        val trimmed = newVal.trim()
-                        when {
-                            trimmed.isEmpty() -> pendingBluetoothAddress = ""
-                            SoftApBssidPolicy.isUsable(trimmed) -> pendingBluetoothAddress = trimmed
-                            else -> ToastUtils.showToast(
-                                requireContext(), R.string.invalid_bluetooth_address, Toast.LENGTH_LONG, force = true
-                            )
-                        }
-                        checkChanges()
-                        updateSettingsList()
-                    }
-                )
-            }
-        ))
-
-        // --- Automation ---
-        items.add(SettingItem.CategoryHeader("automation", R.string.category_automation))
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "autoStartSettings",
-            nameResId = R.string.auto_start_settings,
-            value = getString(R.string.auto_start_settings_description),
-            searchKeywords = kw(
-                R.string.auto_start_on_boot_label, R.string.auto_start_screen_on_label,
-                R.string.auto_start_usb_label, R.string.auto_start_bt_label, R.string.auto_start_wifi_label,
-                R.string.auto_disconnect_bt_label
-            ),
-            onClick = {
-                try {
-                    findNavController().navigate(R.id.action_settingsFragment_to_autoStartFragment)
-                } catch (e: Exception) { }
-            }
-        ))
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "autoConnectSettings",
-            nameResId = R.string.auto_connect_settings,
-            value = getAutoConnectSummary(),
-            searchKeywords = kw(
-                R.string.auto_connect_last_session, R.string.auto_connect_single_usb,
-                R.string.auto_start_self_mode
-            ),
-            onClick = {
-                try {
-                    findNavController().navigate(R.id.action_settingsFragment_to_autoConnectFragment)
-                } catch (e: Exception) { }
-            }
-        ))
-
-        val isCarLauncherActive = (pendingEnableCarLauncher ?: settings.enableCarLauncher) ||
-            CarLauncherManager.isDefaultLauncher(requireContext())
-
-        if (!isCarLauncherActive) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "killOnDisconnect",
-                nameResId = R.string.kill_on_disconnect,
-                descriptionResId = R.string.kill_on_disconnect_description,
-                isChecked = pendingKillOnDisconnect ?: settings.rawKillOnDisconnect,
-                onCheckedChanged = { isChecked ->
-                    if (isChecked) {
-                        val conflicts = getKillOnDisconnectConflicts()
-                        val hasAutoStartOnBoot = settings.autoStartOnBoot
-                        val hasAutoStartOnScreenOn = settings.autoStartOnScreenOn
-                        if (conflicts.isNotEmpty() || hasAutoStartOnBoot || hasAutoStartOnScreenOn) {
-                            pendingKillOnDisconnect = true
-                            updateSettingsList()
-                            showKillOnDisconnectWarning(conflicts, hasAutoStartOnBoot, hasAutoStartOnScreenOn)
-                        } else {
-                            pendingKillOnDisconnect = true
-                            checkChanges()
-                            updateSettingsList()
-                        }
-                    } else {
-                        pendingKillOnDisconnect = false
-                        checkChanges()
-                        updateSettingsList()
-                    }
-                }
-            ))
-        }
-
-        // Self Mode is the only mode where the phone's call screen and the projection share a
-        // screen, so it is the only mode this can do anything in.
-        if (settings.showsSelf()) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "raiseProjectionDuringCall",
-                nameResId = R.string.raise_projection_during_call,
-                descriptionResId = R.string.raise_projection_during_call_description,
-                isChecked = pendingRaiseProjectionDuringCall ?: settings.raiseProjectionDuringCall,
-                onCheckedChanged = { isChecked ->
-                    pendingRaiseProjectionDuringCall = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-        }
-
-        // --- More Features Settings ---
-        items.add(SettingItem.CategoryHeader("moreFeatures", R.string.category_more_features))
-
-        val isCarLauncherEnabled = pendingEnableCarLauncher ?: settings.enableCarLauncher
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "enableCarLauncher",
-            nameResId = R.string.pref_enable_car_launcher_title,
-            descriptionResId = R.string.pref_enable_car_launcher_summary,
-            isChecked = isCarLauncherEnabled,
-            onCheckedChanged = { isChecked ->
-                pendingEnableCarLauncher = isChecked
-                CarLauncherManager.setLauncherEnabled(requireContext(), isChecked)
-                if (isChecked && !CarLauncherManager.isDefaultLauncher(requireContext())) {
-                    CarLauncherManager.promptSetDefaultLauncher(requireContext())
-                }
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        if (isCarLauncherEnabled) {
-            val isDefault = CarLauncherManager.isDefaultLauncher(requireContext())
+        if (Build.VERSION.SDK_INT >= 26) {
             items.add(SettingItem.SettingEntry(
-                stableId = "setDefaultLauncher",
-                nameResId = R.string.pref_set_default_launcher_title,
-                value = getString(if (isDefault) R.string.pref_default_launcher_status_active else R.string.pref_default_launcher_status_inactive),
-                onClick = {
-                    CarLauncherManager.promptSetDefaultLauncher(requireContext())
-                }
-            ))
-        }
-
-        val isFloatingButtonEnabled = pendingEnableFloatingButton ?: settings.enableFloatingButton
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "enableFloatingButton",
-            nameResId = R.string.pref_enable_floating_button_title,
-            descriptionResId = R.string.pref_enable_floating_button_summary,
-            isChecked = isFloatingButtonEnabled,
-            onCheckedChanged = { isChecked ->
-                pendingEnableFloatingButton = isChecked
-                if (isChecked) {
-                    FloatingButtonManager.requestOverlayPermission(requireContext())
-                }
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        if (isFloatingButtonEnabled) {
-            val connectionStatusMode = pendingFloatingButtonConnectionStatusMode ?: settings.floatingButtonConnectionStatusMode
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "floatingButtonConnectionStatusMode",
-                nameResId = R.string.pref_floating_button_connection_status_title,
-                descriptionResId = R.string.pref_floating_button_connection_status_summary,
-                isChecked = connectionStatusMode,
-                onCheckedChanged = { isChecked ->
-                    pendingFloatingButtonConnectionStatusMode = isChecked
-                    checkChanges()
-                }
-            ))
-            val size = pendingFloatingButtonSizeDp ?: settings.floatingButtonSizeDp
-            items.add(SettingItem.SliderSettingEntry(
-                stableId = "floatingButtonSizeDp",
-                nameResId = R.string.pref_floating_button_size_title,
-                value = "${size}dp",
-                sliderValue = size.toFloat(),
-                valueFrom = 32f,
-                valueTo = 120f,
-                stepSize = 1f,
-                onValueChanged = { newVal ->
-                    pendingFloatingButtonSizeDp = newVal.toInt()
-                    checkChanges()
-                }
-            ))
-
-            val opacity = pendingFloatingButtonOpacityPercent ?: settings.floatingButtonOpacityPercent
-            items.add(SettingItem.SliderSettingEntry(
-                stableId = "floatingButtonOpacityPercent",
-                nameResId = R.string.pref_floating_button_opacity_title,
-                value = "${opacity}%",
-                sliderValue = opacity.toFloat(),
-                valueFrom = 10f,
-                valueTo = 100f,
-                stepSize = 5f,
-                onValueChanged = { newVal ->
-                    pendingFloatingButtonOpacityPercent = newVal.toInt()
-                    checkChanges()
-                }
-            ))
-
-            if (connectionStatusMode) {
-                val disconnectedOpacity = pendingFloatingButtonDisconnectedOpacityPercent ?: settings.floatingButtonDisconnectedOpacityPercent
-                items.add(SettingItem.SliderSettingEntry(
-                    stableId = "floatingButtonDisconnectedOpacityPercent",
-                    nameResId = R.string.pref_floating_button_disconnected_opacity_title,
-                    value = "${disconnectedOpacity}%",
-                    sliderValue = disconnectedOpacity.toFloat(),
-                    valueFrom = 0f,
-                    valueTo = 100f,
-                    stepSize = 5f,
-                    onValueChanged = { newVal ->
-                        pendingFloatingButtonDisconnectedOpacityPercent = newVal.toInt()
-                        checkChanges()
-                    }
-                ))
-            }
-
-            val xPos = pendingFloatingButtonXPercent ?: settings.floatingButtonXPercent
-            items.add(SettingItem.SliderSettingEntry(
-                stableId = "floatingButtonXPercent",
-                nameResId = R.string.pref_floating_button_x_title,
-                value = "${xPos}%",
-                sliderValue = xPos.toFloat(),
-                valueFrom = 0f,
-                valueTo = 100f,
-                stepSize = 1f,
-                onValueChanged = { newVal ->
-                    pendingFloatingButtonXPercent = newVal.toInt()
-                    checkChanges()
-                }
-            ))
-
-            val yPos = pendingFloatingButtonYPercent ?: settings.floatingButtonYPercent
-            items.add(SettingItem.SliderSettingEntry(
-                stableId = "floatingButtonYPercent",
-                nameResId = R.string.pref_floating_button_y_title,
-                value = "${yPos}%",
-                sliderValue = yPos.toFloat(),
-                valueFrom = 0f,
-                valueTo = 100f,
-                stepSize = 1f,
-                onValueChanged = { newVal ->
-                    pendingFloatingButtonYPercent = newVal.toInt()
-                    checkChanges()
-                }
-            ))
-        }
-
-        if (!isCarLauncherActive) {
-            val exitActions = arrayOf(
-                getString(R.string.aa_exit_action_oem_launcher),
-                getString(R.string.aa_exit_action_app_home),
-                getString(R.string.aa_exit_action_disconnect)
-            )
-            val currentExitActionIdx = (pendingAaExitAction ?: settings.rawAaExitAction).value
-            items.add(SettingItem.SettingEntry(
-                stableId = "aaExitAction",
-                nameResId = R.string.pref_aa_exit_action_title,
-                value = exitActions.getOrElse(currentExitActionIdx) { exitActions[0] },
-                searchKeywords = getString(R.string.pref_aa_exit_action_summary),
+                stableId = "wifiScanControl",
+                nameResId = R.string.wifi_scan_title,
+                value = wifiScanSummary(),
+                // The row title does not name Shizuku; let the settings search find it.
+                searchKeywords = "Shizuku",
                 onClick = { _ ->
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.pref_aa_exit_action_title)
-                        .setSingleChoiceItems(exitActions, currentExitActionIdx) { dialog, which ->
-                            Settings.ExitAction.fromInt(which)?.let { pendingAaExitAction = it }
-                            checkChanges()
-                            dialog.dismiss()
-                            updateSettingsList()
+                    // The sub-screen applies immediately; do not silently lose unsaved controls
+                    // in this screen when navigation recreates its view on return.
+                    if (hasChanges) MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                        .setTitle(R.string.unsaved_changes)
+                        .setMessage(R.string.unsaved_changes_message)
+                        .setPositiveButton(R.string.discard) { _, _ ->
+                            findNavController().navigate(R.id.wifiScanSettingsFragment)
                         }
+                        .setNegativeButton(R.string.cancel, null)
                         .show()
+                    else findNavController().navigate(R.id.wifiScanSettingsFragment)
                 }
             ))
         }
 
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "enableVehicleFeatures",
-            nameResId = R.string.enable_vehicle_features,
-            descriptionResId = R.string.enable_vehicle_features_description,
-            isChecked = pendingEnableVehicleFeatures ?: settings.enableVehicleFeatures,
-            searchKeywords = "vehiculo custom integracion aire puertas telemetria canbus topway dongfeng dfm osd",
-            onCheckedChanged = { isChecked ->
-                pendingEnableVehicleFeatures = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        val vehicleFeaturesActive = pendingEnableVehicleFeatures ?: settings.enableVehicleFeatures
-        if (vehicleFeaturesActive) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "showVehicleOsd",
-                nameResId = R.string.show_vehicle_osd,
-                descriptionResId = R.string.show_vehicle_osd_description,
-                isChecked = pendingShowVehicleOsd ?: settings.showVehicleOsd,
-                searchKeywords = "osd puertas climatizador aire acondicionado calefactor vidrios doors climate hvac overlay canbus topway",
-                onCheckedChanged = { isChecked ->
-                    pendingShowVehicleOsd = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-
-            if (TopwayCarState.isSupported) {
-                items.add(SettingItem.CategoryHeader("dfmSettings", R.string.dfm_settings_title))
-
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "dfmSpeedLock",
-                nameResId = R.string.dfm_speed_lock,
-                descriptionResId = R.string.dfm_speed_lock_desc,
-                isChecked = pendingDfmSpeedLock ?: settings.dfmSpeedLock,
-                searchKeywords = "bloqueo puertas velocidad auto lock dfm dongfeng",
-                onCheckedChanged = { isChecked ->
-                    pendingDfmSpeedLock = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "dfmAutoRelock",
-                nameResId = R.string.dfm_auto_relock,
-                descriptionResId = R.string.dfm_auto_relock_desc,
-                isChecked = pendingDfmAutoRelock ?: settings.dfmAutoRelock,
-                searchKeywords = "rebloqueo auto relock puertas seguridad dfm",
-                onCheckedChanged = { isChecked ->
-                    pendingDfmAutoRelock = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "dfmDrivingLatch",
-                nameResId = R.string.dfm_driving_latch,
-                descriptionResId = R.string.dfm_driving_latch_desc,
-                isChecked = pendingDfmDrivingLatch ?: settings.dfmDrivingLatch,
-                searchKeywords = "pestillo seguro marcha latch dfm",
-                onCheckedChanged = { isChecked ->
-                    pendingDfmDrivingLatch = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-
-            val feedbackOptions = arrayOf(
-                getString(R.string.dfm_remote_feedback_lights),
-                getString(R.string.dfm_remote_feedback_both)
-            )
-            val currentFeedbackIdx = (pendingDfmRemoteLockFeedback ?: settings.dfmRemoteLockFeedback).coerceIn(0, 1)
-            items.add(SettingItem.SettingEntry(
-                stableId = "dfmRemoteLockFeedback",
-                nameResId = R.string.dfm_remote_feedback,
-                value = feedbackOptions.getOrElse(currentFeedbackIdx) { feedbackOptions[0] },
-                searchKeywords = "mando control remoto llave claxon luces feedback dfm",
-                onClick = {
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.dfm_remote_feedback)
-                        .setSingleChoiceItems(feedbackOptions, currentFeedbackIdx) { dialog, which ->
-                            pendingDfmRemoteLockFeedback = which
-                            checkChanges()
-                            dialog.dismiss()
-                            updateSettingsList()
-                        }
-                        .show()
-                }
-            ))
-
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "dfmRemoteWindowClose",
-                nameResId = R.string.dfm_remote_windows,
-                descriptionResId = R.string.dfm_remote_windows_desc,
-                isChecked = pendingDfmRemoteWindowClose ?: settings.dfmRemoteWindowClose,
-                searchKeywords = "ventanas vidrios cierre mando remoto cerrar dfm windows",
-                onCheckedChanged = { isChecked ->
-                    pendingDfmRemoteWindowClose = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-
-            val followMeOptions = arrayOf(
-                getString(R.string.dfm_follow_me_home_off),
-                getString(R.string.dfm_follow_me_home_30s),
-                getString(R.string.dfm_follow_me_home_60s),
-                getString(R.string.dfm_follow_me_home_90s)
-            )
-            val currentFollowMeIdx = (pendingDfmFollowMeHome ?: settings.dfmFollowMeHome).coerceIn(0, 3)
-            items.add(SettingItem.SettingEntry(
-                stableId = "dfmFollowMeHome",
-                nameResId = R.string.dfm_follow_me_home,
-                value = followMeOptions.getOrElse(currentFollowMeIdx) { followMeOptions[0] },
-                searchKeywords = "follow me home luces acompanamiento faros camino apagado dfm",
-                onClick = {
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.dfm_follow_me_home)
-                        .setSingleChoiceItems(followMeOptions, currentFollowMeIdx) { dialog, which ->
-                            pendingDfmFollowMeHome = which
-                            checkChanges()
-                            dialog.dismiss()
-                            updateSettingsList()
-                        }
-                        .show()
-                }
-            ))
-
-            val ceilingOptions = arrayOf(
-                getString(R.string.dfm_ceiling_delay_0),
-                getString(R.string.dfm_ceiling_delay_15),
-                getString(R.string.dfm_ceiling_delay_30)
-            )
-            val currentCeilingIdx = (pendingDfmCeilingLightDelay ?: settings.dfmCeilingLightDelay).coerceIn(0, 2)
-            items.add(SettingItem.SettingEntry(
-                stableId = "dfmCeilingLightDelay",
-                nameResId = R.string.dfm_ceiling_light_delay,
-                value = ceilingOptions.getOrElse(currentCeilingIdx) { ceilingOptions[0] },
-                searchKeywords = "luz interior techo retardo ceiling dome light dfm",
-                onClick = {
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.dfm_ceiling_light_delay)
-                        .setSingleChoiceItems(ceilingOptions, currentCeilingIdx) { dialog, which ->
-                            pendingDfmCeilingLightDelay = which
-                            checkChanges()
-                            dialog.dismiss()
-                            updateSettingsList()
-                        }
-                        .show()
-                }
-            ))
-
-            val powerSavingOptions = arrayOf(
-                getString(R.string.dfm_power_save_10),
-                getString(R.string.dfm_power_save_20),
-                getString(R.string.dfm_power_save_30)
-            )
-            val currentPowerSavingIdx = (pendingDfmPowerSavingTime ?: settings.dfmPowerSavingTime).coerceIn(0, 2)
-            items.add(SettingItem.SettingEntry(
-                stableId = "dfmPowerSavingTime",
-                nameResId = R.string.dfm_power_saving_time,
-                value = powerSavingOptions.getOrElse(currentPowerSavingIdx) { powerSavingOptions[0] },
-                searchKeywords = "ahorro bateria tiempo energia power saving dfm",
-                onClick = {
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.dfm_power_saving_time)
-                        .setSingleChoiceItems(powerSavingOptions, currentPowerSavingIdx) { dialog, which ->
-                            pendingDfmPowerSavingTime = which
-                            checkChanges()
-                            dialog.dismiss()
-                            updateSettingsList()
-                        }
-                        .show()
-                }
-            ))
-
-            items.add(SettingItem.SettingEntry(
-                stableId = "quickAcModes",
-                nameResId = R.string.quick_ac_title,
-                value = getString(R.string.dfm_settings_desc),
-                searchKeywords = "climatizacion aire acondicionado quick cool heat defrost enfriamiento calefaccion desempanado",
-                onClick = {
-                    val acModes = arrayOf(
-                        getString(R.string.quick_ac_cooling),
-                        getString(R.string.quick_ac_heating),
-                        getString(R.string.quick_ac_defrost)
-                    )
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.quick_ac_title)
-                        .setItems(acModes) { _, which ->
-                            val cmdMode = which + 1
-                            TopwayCarState.writeDfmSetting(0x8A, 1, cmdMode)
-                            ToastUtils.showToast(requireContext(), getString(R.string.quick_ac_sent), Toast.LENGTH_SHORT)
-                        }
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show()
-                }
-            ))
+        // Last in the section, so the sub-header's group runs to the section's end.
+        if (pendingWifiConnectionMode == WifiLauncherMode.NATIVE) {
+            addNativeBluetoothRows(items)
+            addBluetoothRouteRows(items)
         }
-    }
-
-        // --- Navigation Settings ---
-                items.add(SettingItem.SettingEntry(
-            stableId = "oemAppManagement",
-            nameResId = R.string.oem_app_management,
-            value = if (pendingAutoKillOemApps ?: settings.autoKillOemApps) getString(R.string.oem_app_autokill_enabled) else getString(R.string.oem_app_management_desc),
-            searchKeywords = "zlink autokit speedplay tlink carplay adb root oem conflict kill stop disable",
-            onClick = {
-                showOemAppManagementDialog()
-            }
-        ))
-
-        items.add(SettingItem.CategoryHeader("navigation", R.string.category_navigation))
-
-        // The GPS source choice (this device vs the connected phone) only applies when a phone is
-        // connected. With Self Mode as the only connection there is no phone, so hide it.
-        if (settings.showsExternalGps()) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "gpsNavigation",
-                nameResId = R.string.gps_for_navigation,
-                descriptionResId = R.string.gps_for_navigation_description,
-                isChecked = pendingUseGps ?: settings.useGpsForNavigation,
-                onCheckedChanged = { isChecked ->
-                    pendingUseGps = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-        }
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "showNavigationNotifications",
-            nameResId = R.string.show_navigation_notifications,
-            descriptionResId = R.string.show_navigation_notifications_description,
-            isChecked = pendingShowNavigationNotifications ?: settings.showNavigationNotifications,
-            onCheckedChanged = { isChecked ->
-                pendingShowNavigationNotifications = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        if (pendingEnableVehicleFeatures ?: settings.enableVehicleFeatures) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "sendVehicleTelemetry",
-                nameResId = R.string.send_vehicle_telemetry,
-                descriptionResId = R.string.send_vehicle_telemetry_description,
-                isChecked = pendingSendVehicleTelemetry ?: settings.sendVehicleTelemetry,
-                searchKeywords = "telemetria vehiculo canbus velocidad vss rpm freno mano parking brake gear combustible autonomia sensor",
-                onCheckedChanged = { isChecked ->
-                    pendingSendVehicleTelemetry = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-        }
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "fakeSpeed",
-            nameResId = R.string.fake_speed_title,
-            descriptionResId = R.string.fake_speed_description,
-            isChecked = pendingFakeSpeed ?: settings.fakeSpeed,
-            onCheckedChanged = { isChecked ->
-                pendingFakeSpeed = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
 
         // --- Graphic Settings ---
         items.add(SettingItem.CategoryHeader("graphic", R.string.category_graphic))
@@ -2450,56 +1453,50 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "resolution",
             nameResId = R.string.resolution,
+            helpResId = R.string.resolution_help,
             value = Settings.Resolution.fromId(pendingResolution ?: settings.resolutionId)?.resName ?: "",
             searchKeywords = Settings.Resolution.allRes.joinToString(" "),
             onClick = { showResolutionDialog() }
         ))
 
+        val orientationOptions = resources.getStringArray(R.array.screen_orientation)
+        val currentOrientationIdx = pendingScreenOrientation?.value ?: settings.screenOrientation.value
         items.add(SettingItem.SettingEntry(
-            stableId = "dpiPixelDensity",
-            nameResId = R.string.dpi,
-            value = dpiRowValue(),
-            onClick = {
-                try {
-                    findNavController().navigate(R.id.action_settingsFragment_to_dpiSettingsFragment)
-                } catch (e: Exception) {
-                    // Failover
-                }
-            }
-        ))
-
-
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "pixelAspectRatioE4",
-            nameResId = R.string.pixel_aspect_ratio,
-            value = if ((pendingPixelAspectRatioE4 ?: 10000) <= 0) "10000" else pendingPixelAspectRatioE4.toString(),
+            stableId = "screenOrientation",
+            nameResId = R.string.screen_orientation,
+            helpResId = R.string.screen_orientation_help,
+            value = orientationOptions.getOrElse(currentOrientationIdx) { "" },
+            searchKeywords = orientationOptions.joinToString(" "),
             onClick = { _ ->
-                showNumericInputDialog(
-                    title = getString(R.string.enter_pixel_aspect_ratio_value),
-                    message = null,
-                    initialValue = if ((pendingPixelAspectRatioE4 ?: 10000) <= 0) 10000 else (pendingPixelAspectRatioE4 ?: 10000),
-                    onConfirm = { newVal ->
-                        pendingPixelAspectRatioE4 = if (newVal <= 0) 10000 else newVal
+                val currentIdx = pendingScreenOrientation?.value ?: settings.screenOrientation.value
+                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                    .setTitle(R.string.change_screen_orientation)
+                    .setSingleChoiceItems(orientationOptions, currentIdx) { dialog, whiches ->
+                        val newOrientation = Settings.ScreenOrientation.fromInt(whiches) ?: Settings.ScreenOrientation.SYSTEM
+                        pendingScreenOrientation = newOrientation
+
+                        // Apply immediately
+                        settings.screenOrientation = newOrientation
+                        settings.commit()
+
+                        requireActivity().requestedOrientation = newOrientation.androidOrientation
+                        requireContext().sendBroadcast(Intent(AapService.ACTION_ORIENTATION_CHANGED).apply {
+                            setPackage(requireContext().packageName)
+                        })
+
                         checkChanges()
+                        dialog.dismiss()
                         updateSettingsList()
                     }
-                )
-            }
-        ))
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "customInsets",
-            nameResId = R.string.custom_insets,
-            value = "${pendingInsetLeft ?: 0}, ${pendingInsetTop ?: 0}, ${pendingInsetRight ?: 0}, ${pendingInsetBottom ?: 0}",
-            onClick = {
-                showCustomInsetsDialog()
+                    .show()
             }
         ))
 
         items.add(SettingItem.SettingEntry(
             stableId = "startInFullscreenMode",
             nameResId = R.string.start_in_fullscreen_mode,
+            descriptionResId = R.string.start_in_fullscreen_mode_description,
+            helpResId = R.string.start_in_fullscreen_mode_help,
             value = when (pendingFullscreenMode) {
                 Settings.FullscreenMode.NONE -> getString(R.string.fullscreen_none)
                 Settings.FullscreenMode.IMMERSIVE -> getString(R.string.fullscreen_immersive)
@@ -2536,9 +1533,75 @@ class SettingsFragment : Fragment() {
             }
         ))
 
+        // Video fit: how a mismatched-aspect video is fitted into the panel (object-fit style).
+        items.add(SettingItem.SettingEntry(
+            stableId = "videoFitMode",
+            nameResId = R.string.video_fit_mode,
+            helpResId = R.string.video_fit_mode_help,
+            value = resources.getStringArray(R.array.video_fit_mode)[(pendingVideoFitMode ?: settings.videoFitMode).value],
+            searchKeywords = resources.getStringArray(R.array.video_fit_mode).joinToString(" "),
+            onClick = { _ ->
+                val fitOptions = resources.getStringArray(R.array.video_fit_mode)
+                val currentIdx = (pendingVideoFitMode ?: settings.videoFitMode).value
+                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                    .setTitle(R.string.change_video_fit_mode)
+                    .setSingleChoiceItems(fitOptions, currentIdx) { dialog, which ->
+                        pendingVideoFitMode = Settings.VideoFitMode.fromInt(which) ?: Settings.VideoFitMode.FILL
+                        checkChanges()
+                        dialog.dismiss()
+                        updateSettingsList()
+                    }
+                    .show()
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "dpiPixelDensity",
+            nameResId = R.string.dpi,
+            helpResId = R.string.dpi_screen_help,
+            value = dpiRowValue(),
+            onClick = {
+                try {
+                    findNavController().navigate(R.id.action_settingsFragment_to_dpiSettingsFragment)
+                } catch (e: Exception) {
+                    // Failover
+                }
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "customInsets",
+            nameResId = R.string.custom_insets,
+            helpResId = R.string.custom_insets_help,
+            value = "${pendingInsetLeft ?: 0}, ${pendingInsetTop ?: 0}, ${pendingInsetRight ?: 0}, ${pendingInsetBottom ?: 0}",
+            onClick = {
+                showCustomInsetsDialog()
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "pixelAspectRatioE4",
+            nameResId = R.string.pixel_aspect_ratio,
+            helpResId = R.string.pixel_aspect_ratio_help,
+            value = if ((pendingPixelAspectRatioE4 ?: 10000) <= 0) "10000" else pendingPixelAspectRatioE4.toString(),
+            onClick = { _ ->
+                showNumericInputDialog(
+                    title = getString(R.string.enter_pixel_aspect_ratio_value),
+                    message = null,
+                    initialValue = if ((pendingPixelAspectRatioE4 ?: 10000) <= 0) 10000 else (pendingPixelAspectRatioE4 ?: 10000),
+                    onConfirm = { newVal ->
+                        pendingPixelAspectRatioE4 = if (newVal <= 0) 10000 else newVal
+                        checkChanges()
+                        updateSettingsList()
+                    }
+                )
+            }
+        ))
+
         items.add(SettingItem.SettingEntry(
             stableId = "viewMode",
             nameResId = R.string.view_mode,
+            helpResId = R.string.view_mode_help,
             searchKeywords = kw(R.string.surface_view, R.string.texture_view, R.string.gles_view),
             value = when (pendingViewMode) {
                 Settings.ViewMode.SURFACE -> getString(R.string.surface_view)
@@ -2561,76 +1624,12 @@ class SettingsFragment : Fragment() {
             }
         ))
 
-        val orientationOptions = resources.getStringArray(R.array.screen_orientation)
-        val currentOrientationIdx = pendingScreenOrientation?.value ?: settings.screenOrientation.value
-        items.add(SettingItem.SettingEntry(
-            stableId = "screenOrientation",
-            nameResId = R.string.screen_orientation,
-            value = orientationOptions.getOrElse(currentOrientationIdx) { "" },
-            searchKeywords = orientationOptions.joinToString(" "),
-            onClick = { _ ->
-                val currentIdx = pendingScreenOrientation?.value ?: settings.screenOrientation.value
-                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                    .setTitle(R.string.change_screen_orientation)
-                    .setSingleChoiceItems(orientationOptions, currentIdx) { dialog, whiches ->
-                        val newOrientation = Settings.ScreenOrientation.fromInt(whiches) ?: Settings.ScreenOrientation.SYSTEM
-                        pendingScreenOrientation = newOrientation
-
-                        // Apply immediately
-                        settings.screenOrientation = newOrientation
-                        settings.commit()
-
-                        requireActivity().requestedOrientation = newOrientation.androidOrientation
-                        requireContext().sendBroadcast(Intent(AapService.ACTION_ORIENTATION_CHANGED).apply {
-                            setPackage(requireContext().packageName)
-                        })
-
-                        checkChanges()
-                        dialog.dismiss()
-                        updateSettingsList()
-                    }
-                    .show()
-            }
-        ))
-
-        // Video fit: how a mismatched-aspect video is fitted into the panel (object-fit style).
-        items.add(SettingItem.SettingEntry(
-            stableId = "videoFitMode",
-            nameResId = R.string.video_fit_mode,
-            value = resources.getStringArray(R.array.video_fit_mode)[(pendingVideoFitMode ?: settings.videoFitMode).value],
-            searchKeywords = resources.getStringArray(R.array.video_fit_mode).joinToString(" "),
-            onClick = { _ ->
-                val fitOptions = resources.getStringArray(R.array.video_fit_mode)
-                val currentIdx = (pendingVideoFitMode ?: settings.videoFitMode).value
-                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                    .setTitle(R.string.change_video_fit_mode)
-                    .setSingleChoiceItems(fitOptions, currentIdx) { dialog, which ->
-                        pendingVideoFitMode = Settings.VideoFitMode.fromInt(which) ?: Settings.VideoFitMode.FILL
-                        checkChanges()
-                        dialog.dismiss()
-                        updateSettingsList()
-                    }
-                    .show()
-            }
-        ))
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "hudMirroring",
-            nameResId = R.string.hud_mirroring,
-            descriptionResId = R.string.hud_mirroring_description,
-            isChecked = pendingHudMirroring ?: false,
-            onCheckedChanged = { isChecked ->
-                pendingHudMirroring = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
         if (pendingViewMode == Settings.ViewMode.SURFACE) {
             items.add(SettingItem.ToggleSettingEntry(
                 stableId = "forcedScale",
                 nameResId = R.string.forced_scale,
-                descriptionResId = R.string.forced_scale_description,
+                descriptionResId = R.string.forced_scale_summary,
+                helpResId = R.string.forced_scale_description,
                 isChecked = pendingForcedScale ?: settings.forcedScale,
                 onCheckedChanged = { isChecked ->
                     pendingForcedScale = isChecked
@@ -2640,6 +1639,625 @@ class SettingsFragment : Fragment() {
                 }
             ))
         }
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "hudMirroring",
+            nameResId = R.string.hud_mirroring,
+            descriptionResId = R.string.hud_mirroring_summary,
+            helpResId = R.string.hud_mirroring_description,
+            isChecked = pendingHudMirroring ?: false,
+            onCheckedChanged = { isChecked ->
+                pendingHudMirroring = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        // --- Video Settings ---
+        items.add(SettingItem.CategoryHeader("video", R.string.category_video))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "videoCodec",
+            nameResId = R.string.video_codec,
+            helpResId = R.string.video_codec_help,
+            value = pendingVideoCodec ?: settings.videoCodec,
+            searchKeywords = "Auto H.264 H.265",
+            onClick = { _ ->
+                val codecs = arrayOf("Auto", "H.264", "H.265")
+                val currentCodecIndex = codecs.indexOf(pendingVideoCodec)
+                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                    .setTitle(R.string.video_codec)
+                    .setSingleChoiceItems(codecs, currentCodecIndex) { dialog, which ->
+                        pendingVideoCodec = codecs[which]
+                        checkChanges()
+                        dialog.dismiss()
+                        updateSettingsList()
+                    }
+                    .show()
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "fpsLimit",
+            nameResId = R.string.fps_limit,
+            helpResId = R.string.fps_limit_help,
+            value = "${pendingFpsLimit} FPS",
+            onClick = { _ ->
+                val fpsOptions = arrayOf("30", "60")
+                val currentFpsIndex = fpsOptions.indexOf(pendingFpsLimit.toString())
+                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                    .setTitle(R.string.fps_limit)
+                    .setSingleChoiceItems(fpsOptions, currentFpsIndex) { dialog, which ->
+                        pendingFpsLimit = fpsOptions[which].toInt()
+                        checkChanges()
+                        dialog.dismiss()
+                        updateSettingsList()
+                    }
+                    .show()
+            }
+        ))
+
+        // Beside the two rows it overrides, because that is where a user looking at 1080p/60 and
+        // not getting it will come looking.
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "narrowBandProfileCap",
+            nameResId = R.string.narrow_band_profile_cap,
+            descriptionResId = R.string.narrow_band_profile_cap_summary,
+            helpResId = R.string.narrow_band_profile_cap_description,
+            isChecked = pendingNarrowBandProfileCap ?: settings.narrowBandProfileCap,
+            searchKeywords = "2.4 GHz band resolution fps limit hotspot wifi direct video",
+            onCheckedChanged = { isChecked ->
+                pendingNarrowBandProfileCap = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "forceSoftwareDecoding",
+            nameResId = R.string.force_software_decoding,
+            descriptionResId = R.string.force_software_decoding_description,
+            helpResId = R.string.force_software_decoding_help,
+            isChecked = pendingForceSoftware ?: settings.forceSoftwareDecoding,
+            onCheckedChanged = { isChecked ->
+                pendingForceSoftware = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        if (pendingForceSoftware == true) {
+            items.add(SettingItem.SettingEntry(
+                stableId = "softwareVideoDecoder",
+                nameResId = R.string.software_video_decoder,
+                helpResId = R.string.software_video_decoder_help,
+                value = when (pendingSoftwareVideoDecoder) {
+                    Settings.SoftwareVideoDecoder.DEVICE_MEDIACODEC -> getString(R.string.software_video_decoder_device)
+                    Settings.SoftwareVideoDecoder.BUNDLED_FFMPEG -> getString(R.string.software_video_decoder_bundled)
+                    null -> ""
+                },
+                onClick = { _ ->
+                    val decoders = arrayOf(
+                        getString(R.string.software_video_decoder_bundled),
+                        getString(R.string.software_video_decoder_device)
+                    )
+                    val decoderValues = arrayOf(
+                        Settings.SoftwareVideoDecoder.BUNDLED_FFMPEG,
+                        Settings.SoftwareVideoDecoder.DEVICE_MEDIACODEC
+                    )
+                    val currentDecoderIndex = decoderValues.indexOf(pendingSoftwareVideoDecoder).coerceAtLeast(0)
+                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                        .setTitle(R.string.software_video_decoder)
+                        .setSingleChoiceItems(decoders, currentDecoderIndex) { dialog, which ->
+                            pendingSoftwareVideoDecoder = decoderValues[which]
+                            checkChanges()
+                            dialog.dismiss()
+                            updateSettingsList()
+                        }
+                        .show()
+                }
+            ))
+        }
+
+        // Safe to try: the configure ladder falls back on its own if the decoder rejects the key.
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "debugVideoLowLatency",
+            nameResId = R.string.debug_video_low_latency,
+            descriptionResId = R.string.debug_video_low_latency_summary,
+            helpResId = R.string.debug_video_low_latency_description,
+            isChecked = pendingDebugVideoLowLatency ?: settings.debugVideoLowLatency,
+            searchKeywords = "low latency vendor key decoder mediatek amlogic qualcomm exynos",
+            onCheckedChanged = { isChecked ->
+                pendingDebugVideoLowLatency = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        // --- Audio Settings ---
+        items.add(SettingItem.CategoryHeader("audio", R.string.category_audio))
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "enableAudioSink",
+            nameResId = R.string.enable_audio_sink,
+            descriptionResId = R.string.enable_audio_sink_summary,
+            helpResId = R.string.enable_audio_sink_description,
+            isChecked = pendingEnableAudioSink ?: settings.enableAudioSink,
+            onCheckedChanged = { isChecked ->
+                pendingEnableAudioSink = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        if (pendingEnableAudioSink == true) {
+            items.add(SettingItem.ToggleSettingEntry(
+                stableId = "staticAudioFocus",
+                nameResId = R.string.static_audio_focus,
+                descriptionResId = R.string.static_audio_focus_summary,
+                helpResId = R.string.static_audio_focus_description,
+                isChecked = pendingStaticAudioFocus ?: false,
+                onCheckedChanged = { isChecked ->
+                    pendingStaticAudioFocus = isChecked
+                    checkChanges()
+                    updateSettingsList()
+                }
+            ))
+
+            // Applies to both focus routes: the dynamic one that runs while an AA audio channel
+            // plays, and static mode's permanent grab at connect.
+            val focusModes = listOf(
+                PlaybackFocusPolicy.Mode.AUTO,
+                PlaybackFocusPolicy.Mode.ALWAYS,
+                PlaybackFocusPolicy.Mode.NEVER
+            )
+            val currentMode = pendingPlaybackFocusMode ?: PlaybackFocusPolicy.Mode.AUTO
+            items.add(SettingItem.SegmentedButtonSettingEntry(
+                stableId = "playbackFocusMode",
+                nameResId = R.string.playback_focus_mode,
+                helpResId = R.string.playback_focus_mode_help,
+                options = listOf(
+                    getString(R.string.playback_focus_mode_auto),
+                    getString(R.string.playback_focus_mode_always),
+                    getString(R.string.playback_focus_mode_never)
+                ),
+                selectedIndex = focusModes.indexOf(currentMode).coerceAtLeast(0),
+                onOptionSelected = { index ->
+                    pendingPlaybackFocusMode = focusModes.getOrElse(index) { PlaybackFocusPolicy.Mode.AUTO }
+                    checkChanges()
+                    updateSettingsList()
+                }
+            ))
+
+            // The help above is written for the dynamic path, which takes focus only while
+            // audio plays. Static mode takes it for the whole session, so say so rather than
+            // maintaining a second set of three.
+            if (pendingStaticAudioFocus == true) {
+                items.add(SettingItem.InfoBanner(
+                    stableId = "playbackFocusModeStaticHint",
+                    textResId = R.string.playback_focus_mode_static_hint
+                ))
+            }
+        }
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "audioStreamSettings",
+            nameResId = R.string.audio_stream_settings,
+            value = getString(R.string.audio_stream_settings_description),
+            searchKeywords = kw(
+                R.string.separate_audio_streams,
+                R.string.audio_channel_media,
+                R.string.audio_channel_guidance,
+                R.string.audio_channel_system
+            ),
+            onClick = { _ ->
+                findNavController().navigate(R.id.action_settingsFragment_to_audioStreamSettingsFragment)
+            }
+        ))
+
+        if (Build.VERSION.SDK_INT >= 26) {
+            items.add(SettingItem.ToggleSettingEntry(
+                stableId = "useAAudioOutput",
+                nameResId = R.string.aaudio_output,
+                descriptionResId = R.string.aaudio_output_description,
+                helpResId = R.string.aaudio_output_help,
+                isChecked = pendingUseAAudioOutput ?: settings.useAAudioOutput,
+                onCheckedChanged = { isChecked ->
+                    pendingUseAAudioOutput = isChecked
+                    checkChanges()
+                    updateSettingsList()
+                }
+            ))
+        }
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "useAacAudio",
+            nameResId = R.string.use_aac_audio,
+            descriptionResId = R.string.use_aac_audio_summary,
+            helpResId = R.string.use_aac_audio_description,
+            isChecked = pendingUseAacAudio ?: settings.useAacAudio,
+            onCheckedChanged = { isChecked ->
+                pendingUseAacAudio = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "attachHwDspEqualizer",
+            nameResId = R.string.attach_hw_dsp_equalizer,
+            descriptionResId = R.string.attach_hw_dsp_equalizer_summary,
+            helpResId = R.string.attach_hw_dsp_equalizer_description,
+            isChecked = pendingAttachHwDspEqualizer ?: false,
+            onCheckedChanged = { isChecked ->
+                pendingAttachHwDspEqualizer = isChecked
+                requiresRestart = true
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "syncMediaSessionAaMetadata",
+            nameResId = R.string.sync_media_session_aa_metadata,
+            descriptionResId = R.string.sync_media_session_aa_metadata_summary,
+            helpResId = R.string.sync_media_session_aa_metadata_description,
+            isChecked = pendingSyncMediaSessionAaMetadata ?: settings.syncMediaSessionWithAaMetadata,
+            onCheckedChanged = { isChecked ->
+                pendingSyncMediaSessionAaMetadata = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "autoResumePlaybackOnReconnect",
+            nameResId = R.string.auto_resume_playback_on_reconnect,
+            descriptionResId = R.string.auto_resume_playback_on_reconnect_summary,
+            helpResId = R.string.auto_resume_playback_on_reconnect_description,
+            isChecked = pendingAutoResumePlaybackOnReconnect ?: settings.autoResumePlaybackOnReconnect,
+            onCheckedChanged = { isChecked ->
+                pendingAutoResumePlaybackOnReconnect = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "micSettings",
+            nameResId = R.string.microphone_settings,
+            value = getString(R.string.microphone_settings_description),
+            searchKeywords = kw(R.string.mic_sample_rate, R.string.use_head_unit_microphone),
+            onClick = { _ ->
+                findNavController().navigate(R.id.action_settingsFragment_to_micSettingsFragment)
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "audioVolumeOffsets",
+            nameResId = R.string.audio_volume_offset,
+            helpResId = R.string.audio_volume_offset_help,
+            value = "${(100 + (pendingMediaVolumeOffset ?: 0))}% / ${(100 + (pendingGuidanceVolumeOffset ?: 0))}% / ${(100 + (pendingSystemVolumeOffset ?: 0))}%",
+            onClick = {
+                showAudioOffsetsDialog()
+            }
+        ))
+
+        val matchingModes = com.andrerinas.openheadunit.decoder.audio.AudioTimeCorrectionMode.entries
+        val matchingLabels = arrayOf(getString(R.string.audio_matching_ohu), getString(R.string.audio_matching_wsola),
+            getString(R.string.audio_matching_phase_vocoder), getString(R.string.audio_matching_phase_vocoder_short),
+            getString(R.string.audio_matching_phase_gradient))
+        val matchingIndex = matchingModes.indexOf(pendingAudioTimeCorrectionMode ?: settings.audioMatchingMode)
+        items.add(SettingItem.SettingEntry(
+            stableId = "audioMatchingMode",
+            nameResId = R.string.audio_matching_mode,
+            helpResId = R.string.audio_matching_mode_help,
+            value = matchingLabels[matchingIndex],
+            searchKeywords = kw(R.string.audio_matching_ohu, R.string.audio_matching_wsola, R.string.audio_matching_phase_vocoder, R.string.audio_matching_phase_vocoder_short, R.string.audio_matching_phase_gradient),
+            onClick = {
+                val builder = AlertDialog.Builder(requireContext())
+                val hints = intArrayOf(R.string.audio_matching_ohu_hint, R.string.audio_matching_wsola_hint,
+                    R.string.audio_matching_phase_vocoder_hint, R.string.audio_matching_phase_vocoder_short_hint,
+                    R.string.audio_matching_phase_gradient_hint)
+                val options = matchingLabels.mapIndexed { index, label ->
+                    getString(R.string.audio_matching_option, label, getString(hints[index]))
+                }
+                val adapter = ArrayAdapter(
+                    builder.context, R.layout.item_audio_matching_choice, options
+                )
+                builder.setTitle(R.string.audio_matching_mode)
+                    .setSingleChoiceItems(adapter, matchingIndex) { dialog, which ->
+                        pendingAudioTimeCorrectionMode = matchingModes[which]
+                        checkChanges()
+                        dialog.dismiss()
+                        updateSettingsList()
+                    }.show()
+            }
+        ))
+        items.add(SettingItem.InfoBanner(
+            stableId = "audioMatchingModeHint",
+            textResId = R.string.audio_matching_description
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "audioLatencyMultiplier",
+            nameResId = R.string.audio_latency_multiplier,
+            descriptionResId = R.string.audio_latency_multiplier_description,
+            helpResId = R.string.audio_latency_multiplier_help,
+            value = "${pendingAudioLatencyMultiplier}x",
+            onClick = { _ ->
+                val options = arrayOf(
+                    "1x (lowest latency)", "2x (low latency)", "4x (medium)",
+                    "8x (deep)", "16x (deepest, default)"
+                )
+                val values = intArrayOf(1, 2, 4, 8, 16)
+                val currentIndex = values.indexOf(pendingAudioLatencyMultiplier ?: com.andrerinas.openheadunit.decoder.audio.AudioJitterBufferPolicy.DEFAULT_MULTIPLIER).coerceAtLeast(0)
+                AlertDialog.Builder(requireContext())
+                    .setTitle(R.string.audio_latency_multiplier)
+                    .setSingleChoiceItems(options, currentIndex) { dialog, which ->
+                        pendingAudioLatencyMultiplier = values[which]
+                        checkChanges()
+                        dialog.dismiss()
+                        updateSettingsList()
+                    }
+                    .show()
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "audioQueueCapacity",
+            nameResId = R.string.audio_queue_capacity,
+            helpResId = R.string.audio_queue_capacity_help,
+            value = if (pendingAudioQueueCapacity == 0) "Unbounded (Legacy)" else "${pendingAudioQueueCapacity} chunks",
+            onClick = { _ ->
+                val options = arrayOf("10 chunks (Low Latency)", "20 chunks (Balanced)", "50 chunks (High Latency)", "Unbounded (Max Backlog)")
+                val values = intArrayOf(10, 20, 50, 0)
+                val currentIndex = values.indexOf(pendingAudioQueueCapacity ?: 0).coerceAtLeast(0)
+                AlertDialog.Builder(requireContext())
+                    .setTitle(R.string.audio_queue_capacity)
+                    .setSingleChoiceItems(options, currentIndex) { dialog, which ->
+                        pendingAudioQueueCapacity = values[which]
+                        checkChanges()
+                        dialog.dismiss()
+                        updateSettingsList()
+                    }
+                .show()
+            }
+        ))
+
+        // --- Automation ---
+        items.add(SettingItem.CategoryHeader("automation", R.string.category_automation))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "autoStartSettings",
+            nameResId = R.string.auto_start_settings,
+            value = getString(R.string.auto_start_settings_description),
+            searchKeywords = kw(
+                R.string.auto_start_on_boot_label, R.string.auto_start_screen_on_label,
+                R.string.auto_start_usb_connect_label, R.string.auto_start_usb_open_label,
+                R.string.auto_start_bt_label, R.string.auto_start_wifi_label,
+                R.string.auto_disconnect_bt_label
+            ),
+            onClick = {
+                try {
+                    findNavController().navigate(R.id.action_settingsFragment_to_autoStartFragment)
+                } catch (e: Exception) { }
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "autoConnectSettings",
+            nameResId = R.string.auto_connect_settings,
+            value = getAutoConnectSummary(),
+            searchKeywords = kw(
+                R.string.auto_connect_last_session, R.string.auto_connect_single_usb,
+                R.string.auto_start_self_mode
+            ),
+            onClick = {
+                try {
+                    findNavController().navigate(R.id.action_settingsFragment_to_autoConnectFragment)
+                } catch (e: Exception) { }
+            }
+        ))
+
+        val isCarLauncherActive = (pendingEnableCarLauncher ?: settings.enableCarLauncher) ||
+            CarLauncherManager.isDefaultLauncher(requireContext())
+
+        if (!isCarLauncherActive) {
+            items.add(SettingItem.ToggleSettingEntry(
+                stableId = "killOnDisconnect",
+                nameResId = R.string.kill_on_disconnect,
+                descriptionResId = R.string.kill_on_disconnect_description,
+                helpResId = R.string.kill_on_disconnect_help,
+                isChecked = pendingKillOnDisconnect ?: settings.rawKillOnDisconnect,
+                onCheckedChanged = { isChecked ->
+                    if (isChecked) {
+                        val conflicts = getKillOnDisconnectConflicts()
+                        val hasAutoStartOnBoot = settings.autoStartOnBoot
+                        val hasAutoStartOnScreenOn = settings.autoStartOnScreenOn
+                        if (conflicts.isNotEmpty() || hasAutoStartOnBoot || hasAutoStartOnScreenOn) {
+                            pendingKillOnDisconnect = true
+                            updateSettingsList()
+                            showKillOnDisconnectWarning(conflicts, hasAutoStartOnBoot, hasAutoStartOnScreenOn)
+                        } else {
+                            pendingKillOnDisconnect = true
+                            checkChanges()
+                            updateSettingsList()
+                        }
+                    } else {
+                        pendingKillOnDisconnect = false
+                        checkChanges()
+                        updateSettingsList()
+                    }
+                }
+            ))
+        }
+
+        // Self Mode is the only mode where the phone's call screen and the projection share a
+        // screen, so it is the only mode this can do anything in.
+        if (settings.showsSelf()) {
+            items.add(SettingItem.ToggleSettingEntry(
+                stableId = "raiseProjectionDuringCall",
+                nameResId = R.string.raise_projection_during_call,
+                descriptionResId = R.string.raise_projection_during_call_summary,
+                helpResId = R.string.raise_projection_during_call_description,
+                isChecked = pendingRaiseProjectionDuringCall ?: settings.raiseProjectionDuringCall,
+                onCheckedChanged = { isChecked ->
+                    pendingRaiseProjectionDuringCall = isChecked
+                    checkChanges()
+                    updateSettingsList()
+                }
+            ))
+        }
+
+        if (!isCarLauncherActive) {
+            val exitActions = arrayOf(
+                getString(R.string.aa_exit_action_oem_launcher),
+                getString(R.string.aa_exit_action_app_home),
+                getString(R.string.aa_exit_action_disconnect)
+            )
+            val currentExitActionIdx = (pendingAaExitAction ?: settings.rawAaExitAction).value
+            items.add(SettingItem.SettingEntry(
+                stableId = "aaExitAction",
+                nameResId = R.string.pref_aa_exit_action_title,
+                descriptionResId = R.string.pref_aa_exit_action_summary,
+                helpResId = R.string.pref_aa_exit_action_help,
+                value = exitActions.getOrElse(currentExitActionIdx) { exitActions[0] },
+                onClick = { _ ->
+                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                        .setTitle(R.string.pref_aa_exit_action_title)
+                        .setSingleChoiceItems(exitActions, currentExitActionIdx) { dialog, which ->
+                            Settings.ExitAction.fromInt(which)?.let { pendingAaExitAction = it }
+                            checkChanges()
+                            dialog.dismiss()
+                            updateSettingsList()
+                        }
+                        .show()
+                }
+            ))
+        }
+
+        // Lets automation apps such as Tasker rewrite this unit's setup and drive the log
+        // capture. Connecting and disconnecting work with this off.
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "allowExternalConfiguration",
+            nameResId = R.string.allow_external_configuration,
+            descriptionResId = R.string.allow_external_configuration_summary,
+            helpResId = R.string.allow_external_configuration_description,
+            isChecked = pendingAllowExternalConfiguration ?: settings.allowExternalConfiguration,
+            onCheckedChanged = { isChecked ->
+                pendingAllowExternalConfiguration = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        // --- Input Settings ---
+        items.add(SettingItem.CategoryHeader("input", R.string.category_input))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "keymap",
+            nameResId = R.string.keymap,
+            value = getString(R.string.keymap_description),
+            onClick = { _ ->
+                try {
+                    findNavController().navigate(R.id.action_settingsFragment_to_keymapFragment)
+                } catch (e: Exception) {
+                    // Failover
+                }
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "gestures",
+            nameResId = R.string.gestures,
+            value = getString(R.string.gestures_description),
+            onClick = { _ ->
+                findNavController().navigate(R.id.action_settingsFragment_to_gesturesFragment)
+            }
+        ))
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "enableRotary",
+            nameResId = R.string.enable_rotary,
+            descriptionResId = R.string.enable_rotary_summary,
+            helpResId = R.string.enable_rotary_description,
+            isChecked = pendingEnableRotary ?: false,
+            onCheckedChanged = { isChecked ->
+                pendingEnableRotary = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        // Media buttons only. The rotary controller, D-pad and the rest are never affected by this,
+        // which is the point: the head unit's Bluetooth side competes for the transport controls
+        // and for nothing else.
+        val mediaKeyModes = listOf(
+            MediaKeyRoutingPolicy.Mode.ALWAYS,
+            MediaKeyRoutingPolicy.Mode.AUTO,
+            MediaKeyRoutingPolicy.Mode.NEVER
+        )
+        val currentMediaKeyMode = pendingMediaKeyRouting ?: MediaKeyRoutingPolicy.Mode.ALWAYS
+        items.add(SettingItem.SegmentedButtonSettingEntry(
+            stableId = "mediaKeyRouting",
+            nameResId = R.string.media_key_routing,
+            helpResId = R.string.media_key_routing_help,
+            options = listOf(
+                getString(R.string.media_key_routing_always),
+                getString(R.string.media_key_routing_auto),
+                getString(R.string.media_key_routing_never)
+            ),
+            selectedIndex = mediaKeyModes.indexOf(currentMediaKeyMode).coerceAtLeast(0),
+            onOptionSelected = { index ->
+                pendingMediaKeyRouting = mediaKeyModes.getOrElse(index) { MediaKeyRoutingPolicy.Mode.ALWAYS }
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        // Only worth saying once the setting is actually holding something back: the reason to reach
+        // for this is a doubled track skip, and the fear it raises is losing the rotary with it.
+        if (currentMediaKeyMode != MediaKeyRoutingPolicy.Mode.ALWAYS) {
+            items.add(SettingItem.InfoBanner(
+                stableId = "mediaKeyRoutingScopeHint",
+                textResId = R.string.media_key_routing_hint_common
+            ))
+        }
+
+        // --- Navigation Settings ---
+        items.add(SettingItem.CategoryHeader("navigation", R.string.category_navigation))
+
+        // The GPS source choice (this device vs the connected phone) only applies when a phone is
+        // connected. With Self Mode as the only connection there is no phone, so hide it.
+        if (settings.showsExternalGps()) {
+            items.add(SettingItem.ToggleSettingEntry(
+                stableId = "gpsNavigation",
+                nameResId = R.string.gps_for_navigation,
+                descriptionResId = R.string.gps_for_navigation_description,
+                helpResId = R.string.gps_for_navigation_help,
+                searchKeywords = "gps location position maps navigation phone",
+                isChecked = pendingUseGps ?: settings.useGpsForNavigation,
+                onCheckedChanged = { isChecked ->
+                    pendingUseGps = isChecked
+                    checkChanges()
+                    updateSettingsList()
+                }
+            ))
+        }
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "showNavigationNotifications",
+            nameResId = R.string.show_navigation_notifications,
+            descriptionResId = R.string.show_navigation_notifications_description,
+            helpResId = R.string.show_navigation_notifications_help,
+            isChecked = pendingShowNavigationNotifications ?: settings.showNavigationNotifications,
+            onCheckedChanged = { isChecked ->
+                pendingShowNavigationNotifications = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
 
         // --- Theming Settings ---
         items.add(SettingItem.CategoryHeader("theming", R.string.category_theming))
@@ -2687,438 +2305,11 @@ class SettingsFragment : Fragment() {
             }
         ))
 
-        // --- Video Settings ---
-        items.add(SettingItem.CategoryHeader("video", R.string.category_video))
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "forceSoftwareDecoding",
-            nameResId = R.string.force_software_decoding,
-            descriptionResId = R.string.force_software_decoding_description,
-            isChecked = pendingForceSoftware ?: settings.forceSoftwareDecoding,
-            onCheckedChanged = { isChecked ->
-                pendingForceSoftware = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        if (pendingForceSoftware == true) {
-            items.add(SettingItem.SettingEntry(
-                stableId = "softwareVideoDecoder",
-                nameResId = R.string.software_video_decoder,
-                value = when (pendingSoftwareVideoDecoder) {
-                    Settings.SoftwareVideoDecoder.DEVICE_MEDIACODEC -> getString(R.string.software_video_decoder_device)
-                    Settings.SoftwareVideoDecoder.BUNDLED_FFMPEG -> getString(R.string.software_video_decoder_bundled)
-                    null -> ""
-                },
-                onClick = { _ ->
-                    val decoders = arrayOf(
-                        getString(R.string.software_video_decoder_bundled),
-                        getString(R.string.software_video_decoder_device)
-                    )
-                    val decoderValues = arrayOf(
-                        Settings.SoftwareVideoDecoder.BUNDLED_FFMPEG,
-                        Settings.SoftwareVideoDecoder.DEVICE_MEDIACODEC
-                    )
-                    val currentDecoderIndex = decoderValues.indexOf(pendingSoftwareVideoDecoder).coerceAtLeast(0)
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.software_video_decoder)
-                        .setSingleChoiceItems(decoders, currentDecoderIndex) { dialog, which ->
-                            pendingSoftwareVideoDecoder = decoderValues[which]
-                            checkChanges()
-                            dialog.dismiss()
-                            updateSettingsList()
-                        }
-                        .show()
-                }
-            ))
-        }
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "videoCodec",
-            nameResId = R.string.video_codec,
-            value = pendingVideoCodec ?: settings.videoCodec,
-            searchKeywords = "Auto H.264 H.265",
-            onClick = { _ ->
-                val codecs = arrayOf("Auto", "H.264", "H.265")
-                val currentCodecIndex = codecs.indexOf(pendingVideoCodec)
-                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                    .setTitle(R.string.video_codec)
-                    .setSingleChoiceItems(codecs, currentCodecIndex) { dialog, which ->
-                        pendingVideoCodec = codecs[which]
-                        checkChanges()
-                        dialog.dismiss()
-                        updateSettingsList()
-                    }
-                    .show()
-            }
-        ))
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "fpsLimit",
-            nameResId = R.string.fps_limit,
-            value = "${pendingFpsLimit} FPS",
-            onClick = { _ ->
-                val fpsOptions = arrayOf("30", "60")
-                val currentFpsIndex = fpsOptions.indexOf(pendingFpsLimit.toString())
-                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                    .setTitle(R.string.fps_limit)
-                    .setSingleChoiceItems(fpsOptions, currentFpsIndex) { dialog, which ->
-                        pendingFpsLimit = fpsOptions[which].toInt()
-                        checkChanges()
-                        dialog.dismiss()
-                        updateSettingsList()
-                    }
-                    .show()
-            }
-        ))
-
-        // Beside the two rows it overrides, because that is where a user looking at 1080p/60 and
-        // not getting it will come looking.
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "narrowBandProfileCap",
-            nameResId = R.string.narrow_band_profile_cap,
-            descriptionResId = R.string.narrow_band_profile_cap_description,
-            isChecked = pendingNarrowBandProfileCap ?: settings.narrowBandProfileCap,
-            searchKeywords = "2.4 GHz band resolution fps limit hotspot wifi direct video",
-            onCheckedChanged = { isChecked ->
-                pendingNarrowBandProfileCap = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        // Safe to try: the configure ladder falls back on its own if the decoder rejects the key.
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "debugVideoLowLatency",
-            nameResId = R.string.debug_video_low_latency,
-            descriptionResId = R.string.debug_video_low_latency_description,
-            isChecked = pendingDebugVideoLowLatency ?: settings.debugVideoLowLatency,
-            searchKeywords = "low latency vendor key decoder mediatek amlogic qualcomm exynos",
-            onCheckedChanged = { isChecked ->
-                pendingDebugVideoLowLatency = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        // --- Input Settings ---
-        items.add(SettingItem.CategoryHeader("input", R.string.category_input))
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "keymap",
-            nameResId = R.string.keymap,
-            value = getString(R.string.keymap_description),
-            onClick = { _ ->
-                try {
-                    findNavController().navigate(R.id.action_settingsFragment_to_keymapFragment)
-                } catch (e: Exception) {
-                    // Failover
-                }
-            }
-        ))
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "enableRotary",
-            nameResId = R.string.enable_rotary,
-            descriptionResId = R.string.enable_rotary_description,
-            isChecked = pendingEnableRotary ?: false,
-            onCheckedChanged = { isChecked ->
-                pendingEnableRotary = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        // Media buttons only. The rotary controller, D-pad and the rest are never affected by this,
-        // which is the point: the head unit's Bluetooth side competes for the transport controls
-        // and for nothing else.
-        val mediaKeyModes = listOf(
-            MediaKeyRoutingPolicy.Mode.ALWAYS,
-            MediaKeyRoutingPolicy.Mode.AUTO,
-            MediaKeyRoutingPolicy.Mode.NEVER
-        )
-        val currentMediaKeyMode = pendingMediaKeyRouting ?: MediaKeyRoutingPolicy.Mode.ALWAYS
-        items.add(SettingItem.SegmentedButtonSettingEntry(
-            stableId = "mediaKeyRouting",
-            nameResId = R.string.media_key_routing,
-            options = listOf(
-                getString(R.string.media_key_routing_always),
-                getString(R.string.media_key_routing_auto),
-                getString(R.string.media_key_routing_never)
-            ),
-            selectedIndex = mediaKeyModes.indexOf(currentMediaKeyMode).coerceAtLeast(0),
-            onOptionSelected = { index ->
-                pendingMediaKeyRouting = mediaKeyModes.getOrElse(index) { MediaKeyRoutingPolicy.Mode.ALWAYS }
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        items.add(SettingItem.InfoBanner(
-            stableId = "mediaKeyRoutingHint",
-            textResId = when (currentMediaKeyMode) {
-                MediaKeyRoutingPolicy.Mode.AUTO -> R.string.media_key_routing_auto_hint
-                MediaKeyRoutingPolicy.Mode.NEVER -> R.string.media_key_routing_never_hint
-                else -> R.string.media_key_routing_always_hint
-            }
-        ))
-
-        // Only worth saying once the setting is actually holding something back: the reason to reach
-        // for this is a doubled track skip, and the fear it raises is losing the rotary with it.
-        if (currentMediaKeyMode != MediaKeyRoutingPolicy.Mode.ALWAYS) {
-            items.add(SettingItem.InfoBanner(
-                stableId = "mediaKeyRoutingScopeHint",
-                textResId = R.string.media_key_routing_hint_common
-            ))
-        }
-
-        // --- Audio Settings ---
-        items.add(SettingItem.CategoryHeader("audio", R.string.category_audio))
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "enableAudioSink",
-            nameResId = R.string.enable_audio_sink,
-            descriptionResId = R.string.enable_audio_sink_description,
-            isChecked = pendingEnableAudioSink ?: settings.enableAudioSink,
-            onCheckedChanged = { isChecked ->
-                pendingEnableAudioSink = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        if (pendingEnableAudioSink == true) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "staticAudioFocus",
-                nameResId = R.string.static_audio_focus,
-                descriptionResId = R.string.static_audio_focus_description,
-                isChecked = pendingStaticAudioFocus ?: false,
-                onCheckedChanged = { isChecked ->
-                    pendingStaticAudioFocus = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-
-            // Applies to both focus routes: the dynamic one that runs while an AA audio channel
-            // plays, and static mode's permanent grab at connect.
-            val focusModes = listOf(
-                PlaybackFocusPolicy.Mode.AUTO,
-                PlaybackFocusPolicy.Mode.ALWAYS,
-                PlaybackFocusPolicy.Mode.NEVER
-            )
-            val currentMode = pendingPlaybackFocusMode ?: PlaybackFocusPolicy.Mode.AUTO
-            items.add(SettingItem.SegmentedButtonSettingEntry(
-                stableId = "playbackFocusMode",
-                nameResId = R.string.playback_focus_mode,
-                options = listOf(
-                    getString(R.string.playback_focus_mode_auto),
-                    getString(R.string.playback_focus_mode_always),
-                    getString(R.string.playback_focus_mode_never)
-                ),
-                selectedIndex = focusModes.indexOf(currentMode).coerceAtLeast(0),
-                onOptionSelected = { index ->
-                    pendingPlaybackFocusMode = focusModes.getOrElse(index) { PlaybackFocusPolicy.Mode.AUTO }
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-
-            items.add(SettingItem.InfoBanner(
-                stableId = "playbackFocusModeHint",
-                textResId = when (currentMode) {
-                    PlaybackFocusPolicy.Mode.ALWAYS -> R.string.playback_focus_mode_always_hint
-                    PlaybackFocusPolicy.Mode.NEVER -> R.string.playback_focus_mode_never_hint
-                    else -> R.string.playback_focus_mode_auto_hint
-                }
-            ))
-
-            // The hints above are written for the dynamic path, which takes focus only while
-            // audio plays. Static mode takes it for the whole session, so say so rather than
-            // maintaining a second set of three.
-            if (pendingStaticAudioFocus == true) {
-                items.add(SettingItem.InfoBanner(
-                    stableId = "playbackFocusModeStaticHint",
-                    textResId = R.string.playback_focus_mode_static_hint
-                ))
-            }
-        }
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "audioStreamSettings",
-            nameResId = R.string.audio_stream_settings,
-            value = getString(R.string.audio_stream_settings_description),
-            searchKeywords = kw(
-                R.string.separate_audio_streams,
-                R.string.audio_channel_media,
-                R.string.audio_channel_guidance,
-                R.string.audio_channel_system
-            ),
-            onClick = { _ ->
-                findNavController().navigate(R.id.action_settingsFragment_to_audioStreamSettingsFragment)
-            }
-        ))
-
-        if (Build.VERSION.SDK_INT >= 26) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "useAAudioOutput",
-                nameResId = R.string.aaudio_output,
-                descriptionResId = R.string.aaudio_output_description,
-                isChecked = pendingUseAAudioOutput ?: settings.useAAudioOutput,
-                onCheckedChanged = { isChecked ->
-                    pendingUseAAudioOutput = isChecked
-                    checkChanges()
-                    updateSettingsList()
-                }
-            ))
-        }
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "useAacAudio",
-            nameResId = R.string.use_aac_audio,
-            descriptionResId = R.string.use_aac_audio_description,
-            isChecked = pendingUseAacAudio ?: settings.useAacAudio,
-            onCheckedChanged = { isChecked ->
-                pendingUseAacAudio = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "attachHwDspEqualizer",
-            nameResId = R.string.attach_hw_dsp_equalizer,
-            descriptionResId = R.string.attach_hw_dsp_equalizer_description,
-            isChecked = pendingAttachHwDspEqualizer ?: false,
-            onCheckedChanged = { isChecked ->
-                pendingAttachHwDspEqualizer = isChecked
-                requiresRestart = true
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "syncMediaSessionAaMetadata",
-            nameResId = R.string.sync_media_session_aa_metadata,
-            descriptionResId = R.string.sync_media_session_aa_metadata_description,
-            isChecked = pendingSyncMediaSessionAaMetadata ?: settings.syncMediaSessionWithAaMetadata,
-            onCheckedChanged = { isChecked ->
-                pendingSyncMediaSessionAaMetadata = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "autoResumePlaybackOnReconnect",
-            nameResId = R.string.auto_resume_playback_on_reconnect,
-            descriptionResId = R.string.auto_resume_playback_on_reconnect_description,
-            isChecked = pendingAutoResumePlaybackOnReconnect ?: settings.autoResumePlaybackOnReconnect,
-            onCheckedChanged = { isChecked ->
-                pendingAutoResumePlaybackOnReconnect = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "micSettings",
-            nameResId = R.string.microphone_settings,
-            value = getString(R.string.microphone_settings_description),
-            searchKeywords = kw(R.string.mic_sample_rate, R.string.use_head_unit_microphone),
-            onClick = { _ ->
-                findNavController().navigate(R.id.action_settingsFragment_to_micSettingsFragment)
-            }
-        ))
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "audioVolumeOffsets",
-            nameResId = R.string.audio_volume_offset,
-            value = "${(100 + (pendingMediaVolumeOffset ?: 0))}% / ${(100 + (pendingGuidanceVolumeOffset ?: 0))}% / ${(100 + (pendingSystemVolumeOffset ?: 0))}%",
-            onClick = {
-                showAudioOffsetsDialog()
-            }
-        ))
-
-        if (pendingEnableVehicleFeatures ?: settings.enableVehicleFeatures) {
-            val galaOptions = arrayOf(
-                getString(R.string.gala_off),
-                getString(R.string.gala_low),
-                getString(R.string.gala_medium),
-                getString(R.string.gala_high)
-            )
-            val currentGalaIdx = (pendingGalaSpeedVolume ?: settings.galaSpeedVolume).coerceIn(0, 3)
-            items.add(SettingItem.SettingEntry(
-                stableId = "galaSpeedVolume",
-                nameResId = R.string.gala_speed_volume,
-                value = galaOptions.getOrElse(currentGalaIdx) { galaOptions[0] },
-                searchKeywords = "gala volumen velocidad carretera highway noise audio adaptativo autopista speed volume",
-                onClick = {
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.gala_speed_volume)
-                        .setSingleChoiceItems(galaOptions, currentGalaIdx) { dialog, which ->
-                            pendingGalaSpeedVolume = which
-                            checkChanges()
-                            dialog.dismiss()
-                            updateSettingsList()
-                        }
-                        .show()
-                }
-            ))
-        }
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "audioLatencyMultiplier",
-            nameResId = R.string.audio_latency_multiplier,
-            value = "${pendingAudioLatencyMultiplier}x",
-            onClick = { _ ->
-                val options = arrayOf(
-                    "1x (lowest latency)", "2x (low latency)", "4x (medium)",
-                    "8x (deep)", "16x (deepest, default)"
-                )
-                val values = intArrayOf(1, 2, 4, 8, 16)
-                val currentIndex = values.indexOf(pendingAudioLatencyMultiplier ?: com.andrerinas.openheadunit.decoder.audio.AudioJitterBufferPolicy.DEFAULT_MULTIPLIER).coerceAtLeast(0)
-                AlertDialog.Builder(requireContext())
-                    .setTitle(R.string.audio_latency_multiplier)
-                    .setSingleChoiceItems(options, currentIndex) { dialog, which ->
-                        pendingAudioLatencyMultiplier = values[which]
-                        checkChanges()
-                        dialog.dismiss()
-                        updateSettingsList()
-                    }
-                    .show()
-            }
-        ))
-
-        items.add(SettingItem.SettingEntry(
-            stableId = "audioQueueCapacity",
-            nameResId = R.string.audio_queue_capacity,
-            value = if (pendingAudioQueueCapacity == 0) "Unbounded (Legacy)" else "${pendingAudioQueueCapacity} chunks",
-            onClick = { _ ->
-                val options = arrayOf("10 chunks (Low Latency)", "20 chunks (Balanced)", "50 chunks (High Latency)", "Unbounded (Max Backlog)")
-                val values = intArrayOf(10, 20, 50, 0)
-                val currentIndex = values.indexOf(pendingAudioQueueCapacity ?: 0).coerceAtLeast(0)
-                AlertDialog.Builder(requireContext())
-                    .setTitle(R.string.audio_queue_capacity)
-                    .setSingleChoiceItems(options, currentIndex) { dialog, which ->
-                        pendingAudioQueueCapacity = values[which]
-                        checkChanges()
-                        dialog.dismiss()
-                        updateSettingsList()
-                    }
-                .show()
-            }
-        ))
-
-        // --- UI Settings ---
-        items.add(SettingItem.CategoryHeader("UI", R.string.category_ui))
-
         items.add(SettingItem.ToggleSettingEntry(
             stableId = "hideClock",
             nameResId = R.string.hide_clock_label,
-            descriptionResId = null,
+            descriptionResId = R.string.hide_clock_summary,
+            helpResId = R.string.hide_clock_help,
             isChecked = pendingHideClock ?: settings.hideClock,
             onCheckedChanged = { isChecked ->
                 pendingHideClock = isChecked
@@ -3131,6 +2322,7 @@ class SettingsFragment : Fragment() {
             stableId = "hidePhoneSignal",
             nameResId = R.string.hide_phone_signal_label,
             descriptionResId = R.string.might_broken_on_newer_aa_versions,
+            helpResId = R.string.hide_phone_signal_help,
             isChecked = pendingHidePhoneSignal ?: settings.hidePhoneSignal,
             onCheckedChanged = { isChecked ->
                 pendingHidePhoneSignal = isChecked
@@ -3143,6 +2335,7 @@ class SettingsFragment : Fragment() {
             stableId = "hideBatteryLevel",
             nameResId = R.string.hide_battery_level_label,
             descriptionResId = R.string.might_broken_on_newer_aa_versions,
+            helpResId = R.string.hide_battery_level_help,
             isChecked = pendingHideBatteryLevel ?: settings.hideBatteryLevel,
             onCheckedChanged = { isChecked ->
                 pendingHideBatteryLevel = isChecked
@@ -3151,8 +2344,178 @@ class SettingsFragment : Fragment() {
             }
         ))
 
-        // --- Backup Settings ---
-        items.add(SettingItem.CategoryHeader("backup", R.string.category_backup))
+        // --- More Features Settings ---
+        items.add(SettingItem.CategoryHeader("moreFeatures", R.string.category_more_features))
+
+        val isCarLauncherEnabled = pendingEnableCarLauncher ?: settings.enableCarLauncher
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "enableCarLauncher",
+            nameResId = R.string.pref_enable_car_launcher_title,
+            descriptionResId = R.string.pref_enable_car_launcher_summary,
+            helpResId = R.string.pref_enable_car_launcher_help,
+            isChecked = isCarLauncherEnabled,
+            onCheckedChanged = { isChecked ->
+                pendingEnableCarLauncher = isChecked
+                CarLauncherManager.setLauncherEnabled(requireContext(), isChecked)
+                if (isChecked && !CarLauncherManager.isDefaultLauncher(requireContext())) {
+                    CarLauncherManager.promptSetDefaultLauncher(requireContext(), homeRoleLauncher)
+                }
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        if (isCarLauncherEnabled) {
+            val isDefault = CarLauncherManager.isDefaultLauncher(requireContext())
+            items.add(SettingItem.SettingEntry(
+                stableId = "setDefaultLauncher",
+                nameResId = R.string.pref_set_default_launcher_title,
+                helpResId = R.string.pref_set_default_launcher_help,
+                value = getString(if (isDefault) R.string.pref_default_launcher_status_active else R.string.pref_default_launcher_status_inactive),
+                onClick = {
+                    CarLauncherManager.promptSetDefaultLauncher(requireContext(), homeRoleLauncher)
+                }
+            ))
+        }
+
+        val isFloatingButtonEnabled = pendingEnableFloatingButton ?: settings.enableFloatingButton
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "enableFloatingButton",
+            nameResId = R.string.pref_enable_floating_button_title,
+            descriptionResId = R.string.pref_enable_floating_button_summary,
+            helpResId = R.string.pref_enable_floating_button_help,
+            isChecked = isFloatingButtonEnabled,
+            onCheckedChanged = { isChecked ->
+                pendingEnableFloatingButton = isChecked
+                if (isChecked) {
+                    FloatingButtonManager.requestOverlayPermission(requireContext())
+                }
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        if (isFloatingButtonEnabled) {
+            val connectionStatusMode = pendingFloatingButtonConnectionStatusMode ?: settings.floatingButtonConnectionStatusMode
+            items.add(SettingItem.ToggleSettingEntry(
+                stableId = "floatingButtonConnectionStatusMode",
+                nameResId = R.string.pref_floating_button_connection_status_title,
+                descriptionResId = R.string.pref_floating_button_connection_status_summary,
+                helpResId = R.string.pref_floating_button_connection_status_help,
+                isChecked = connectionStatusMode,
+                onCheckedChanged = { isChecked ->
+                    pendingFloatingButtonConnectionStatusMode = isChecked
+                    checkChanges()
+                }
+            ))
+            val size = pendingFloatingButtonSizeDp ?: settings.floatingButtonSizeDp
+            items.add(SettingItem.SliderSettingEntry(
+                stableId = "floatingButtonSizeDp",
+                nameResId = R.string.pref_floating_button_size_title,
+                helpResId = R.string.pref_floating_button_size_help,
+                value = "${size}dp",
+                sliderValue = size.toFloat(),
+                valueFrom = 32f,
+                valueTo = 120f,
+                stepSize = 1f,
+                onValueChanged = { newVal ->
+                    pendingFloatingButtonSizeDp = newVal.toInt()
+                    checkChanges()
+                }
+            ))
+
+            val opacity = pendingFloatingButtonOpacityPercent ?: settings.floatingButtonOpacityPercent
+            items.add(SettingItem.SliderSettingEntry(
+                stableId = "floatingButtonOpacityPercent",
+                nameResId = R.string.pref_floating_button_opacity_title,
+                helpResId = R.string.pref_floating_button_opacity_help,
+                value = "${opacity}%",
+                sliderValue = opacity.toFloat(),
+                valueFrom = 10f,
+                valueTo = 100f,
+                stepSize = 5f,
+                onValueChanged = { newVal ->
+                    pendingFloatingButtonOpacityPercent = newVal.toInt()
+                    checkChanges()
+                }
+            ))
+
+            if (connectionStatusMode) {
+                val disconnectedOpacity = pendingFloatingButtonDisconnectedOpacityPercent ?: settings.floatingButtonDisconnectedOpacityPercent
+                items.add(SettingItem.SliderSettingEntry(
+                    stableId = "floatingButtonDisconnectedOpacityPercent",
+                    nameResId = R.string.pref_floating_button_disconnected_opacity_title,
+                    helpResId = R.string.pref_floating_button_disconnected_opacity_help,
+                    value = "${disconnectedOpacity}%",
+                    sliderValue = disconnectedOpacity.toFloat(),
+                    valueFrom = 0f,
+                    valueTo = 100f,
+                    stepSize = 5f,
+                    onValueChanged = { newVal ->
+                        pendingFloatingButtonDisconnectedOpacityPercent = newVal.toInt()
+                        checkChanges()
+                    }
+                ))
+            }
+
+            val xPos = pendingFloatingButtonXPercent ?: settings.floatingButtonXPercent
+            items.add(SettingItem.SliderSettingEntry(
+                stableId = "floatingButtonXPercent",
+                nameResId = R.string.pref_floating_button_x_title,
+                helpResId = R.string.pref_floating_button_position_help,
+                value = "${xPos}%",
+                sliderValue = xPos.toFloat(),
+                valueFrom = 0f,
+                valueTo = 100f,
+                stepSize = 1f,
+                onValueChanged = { newVal ->
+                    pendingFloatingButtonXPercent = newVal.toInt()
+                    checkChanges()
+                }
+            ))
+
+            val yPos = pendingFloatingButtonYPercent ?: settings.floatingButtonYPercent
+            items.add(SettingItem.SliderSettingEntry(
+                stableId = "floatingButtonYPercent",
+                nameResId = R.string.pref_floating_button_y_title,
+                helpResId = R.string.pref_floating_button_position_help,
+                value = "${yPos}%",
+                sliderValue = yPos.toFloat(),
+                valueFrom = 0f,
+                valueTo = 100f,
+                stepSize = 1f,
+                onValueChanged = { newVal ->
+                    pendingFloatingButtonYPercent = newVal.toInt()
+                    checkChanges()
+                }
+            ))
+        }
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "oemAppManagement",
+            nameResId = R.string.oem_app_management,
+            helpResId = R.string.oem_app_management_help,
+            value = if (pendingAutoKillOemApps ?: settings.autoKillOemApps) getString(R.string.oem_app_autokill_enabled) else getString(R.string.oem_app_management_desc),
+            searchKeywords = "zlink autokit speedplay tlink carplay adb root oem conflict kill stop disable",
+            onClick = {
+                showOemAppManagementDialog()
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "deviceSpecificSettings",
+            nameResId = R.string.device_specific_settings,
+            value = getString(R.string.device_specific_settings_description),
+            searchKeywords = "head unit model Adayo Haval reverse gear MCU",
+            onClick = {
+                findNavController().navigate(R.id.action_settingsFragment_to_deviceSpecificSettingsFragment)
+            }
+        ))
+
+        // --- Backup and reset ---
+        items.add(SettingItem.CategoryHeader("backup", R.string.category_backup_reset))
 
         items.add(SettingItem.SettingEntry(
             stableId = "exportSettings",
@@ -3168,8 +2531,6 @@ class SettingsFragment : Fragment() {
             onClick = { _ -> startImportSettings() }
         ))
 
-        // --- Reset Settings ---
-        items.add(SettingItem.CategoryHeader("resetSettingsCategory", R.string.reset))
         items.add(SettingItem.SettingEntry(
             stableId = "resetSettings",
             nameResId = R.string.reset_settings,
@@ -3199,7 +2560,10 @@ class SettingsFragment : Fragment() {
             PerformanceOverlayField.FPS to getString(R.string.overlay_field_fps),
             PerformanceOverlayField.CPU to getString(R.string.overlay_field_cpu),
             PerformanceOverlayField.TEMP to getString(R.string.overlay_field_temperature),
-            PerformanceOverlayField.FRAME to getString(R.string.overlay_field_frame_age)
+            PerformanceOverlayField.FRAME to getString(R.string.overlay_field_frame_age),
+            PerformanceOverlayField.BATTERY to getString(R.string.overlay_field_battery),
+            PerformanceOverlayField.MEMORY to getString(R.string.overlay_field_memory),
+            PerformanceOverlayField.WIFI to getString(R.string.overlay_field_wifi_signal)
         )
         items.add(SettingItem.SettingEntry(
             stableId = "performanceOverlay",
@@ -3214,141 +2578,11 @@ class SettingsFragment : Fragment() {
             ),
             searchKeywords = kw(
                 R.string.overlay_field_fps, R.string.overlay_field_cpu, R.string.overlay_field_temperature,
-                R.string.overlay_field_frame_age, R.string.overlay_position
+                R.string.overlay_field_frame_age, R.string.overlay_field_battery, R.string.overlay_field_memory,
+                R.string.overlay_field_wifi_signal, R.string.overlay_position
             ),
             onClick = {
                 findNavController().navigate(R.id.action_settingsFragment_to_performanceOverlaySettingsFragment)
-            }
-        ))
-
-        // Lets a well-provisioned rig run the constrained video pipeline, which is otherwise only
-        // reachable on 1GB hardware we do not have. Applies on the next connection; the configure
-        // line reports the profile and marks it FORCED.
-        val memoryProfileNames = listOf("Measure") +
-            DeviceMemoryProfile.entries.map { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }
-        val memoryProfileValues = listOf<DeviceMemoryProfile?>(null) + DeviceMemoryProfile.entries
-        items.add(SettingItem.SettingEntry(
-            stableId = "debugForceMemoryProfile",
-            nameResId = R.string.debug_force_memory_profile,
-            value = memoryProfileNames[memoryProfileValues.indexOf(settings.debugForceMemoryProfile).coerceAtLeast(0)],
-            searchKeywords = "memory profile low ram constrained buffers queue",
-            onClick = {
-                val currentIndex = memoryProfileValues.indexOf(settings.debugForceMemoryProfile).coerceAtLeast(0)
-                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                    .setTitle(R.string.debug_force_memory_profile)
-                    .setSingleChoiceItems(memoryProfileNames.toTypedArray(), currentIndex) { dialog, which ->
-                        settings.debugForceMemoryProfile = memoryProfileValues[which]
-                        dialog.dismiss()
-                        updateSettingsList()
-                    }
-                    .show()
-            }
-        ))
-
-        // Slows the feed thread so the enqueue backpressure path can be exercised on a working
-        // unit - a codec that cannot drain the negotiated rate is otherwise only reachable on
-        // hardware we do not have. Applies on the next connection, and the feed thread announces
-        // the hold loudly at start. A tool, not a preference, so applied immediately.
-        val feedHolds = listOf(0, 10, 25, 40, 100)
-        val feedHoldNames = feedHolds
-            .map { if (it == 0) "Off" else "${it}ms per frame" }
-            .toTypedArray()
-        items.add(SettingItem.SettingEntry(
-            stableId = "debugVideoFeedHold",
-            nameResId = R.string.debug_video_feed_hold,
-            value = if (settings.debugVideoFeedHoldMs == 0) "Off" else "${settings.debugVideoFeedHoldMs}ms per frame",
-            searchKeywords = "slow decoder feed hold backpressure pacing test",
-            onClick = {
-                val currentIndex = feedHolds.indexOf(settings.debugVideoFeedHoldMs).coerceAtLeast(0)
-                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                    .setTitle(R.string.debug_video_feed_hold)
-                    .setSingleChoiceItems(feedHoldNames, currentIndex) { dialog, which ->
-                        settings.debugVideoFeedHoldMs = feedHolds[which]
-                        dialog.dismiss()
-                        updateSettingsList()
-                    }
-                    .show()
-            }
-        ))
-
-        // Deliberately corrupts the video stream so the reassembler's failure paths can be
-        // exercised on a working unit. Applies on the next connection, and every injected fault is
-        // logged loudly - see VideoFaultInjector. Applied immediately rather than through the
-        // pending/save flow, like the log level below: this is a tool, not a preference.
-        val faultModes = VideoFaultInjector.Mode.entries
-        val faultModeNames = faultModes
-            .map { it.name.lowercase().replace('_', ' ').replaceFirstChar { c -> c.uppercase() } }
-            .toTypedArray()
-        items.add(SettingItem.SettingEntry(
-            stableId = "debugVideoFaultInjection",
-            nameResId = R.string.debug_video_fault_injection,
-            value = faultModeNames[faultModes.indexOf(settings.debugVideoFaultInjection).coerceAtLeast(0)],
-            searchKeywords = "fault injection corrupt fragment reassembly test",
-            onClick = {
-                val currentIndex = faultModes.indexOf(settings.debugVideoFaultInjection).coerceAtLeast(0)
-                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                    .setTitle(R.string.debug_video_fault_injection)
-                    .setSingleChoiceItems(faultModeNames, currentIndex) { dialog, which ->
-                        settings.debugVideoFaultInjection = faultModes[which]
-                        dialog.dismiss()
-                        updateSettingsList()
-                    }
-                    .show()
-            }
-        ))
-
-        if (settings.debugVideoFaultInjection != VideoFaultInjector.Mode.OFF) {
-            val faultRates = listOf(10, 30, 100, 300, 1000, 3000)
-            val faultRateNames = faultRates.map { "1 in " + it }.toTypedArray()
-            items.add(SettingItem.SettingEntry(
-                stableId = "debugVideoFaultRate",
-                nameResId = R.string.debug_video_fault_rate,
-                value = "1 in " + settings.debugVideoFaultRate,
-                onClick = {
-                    val currentIndex = faultRates.indexOf(settings.debugVideoFaultRate).coerceAtLeast(0)
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.debug_video_fault_rate)
-                        .setSingleChoiceItems(faultRateNames, currentIndex) { dialog, which ->
-                            settings.debugVideoFaultRate = faultRates[which]
-                            dialog.dismiss()
-                            updateSettingsList()
-                        }
-                        .show()
-                }
-            ))
-
-            val faultBudgets = listOf(VideoFaultInjector.UNLIMITED_BUDGET, 5, 10, 30, 100)
-            val faultBudgetNames = faultBudgets.map { describeFaultBudget(it) }.toTypedArray()
-            items.add(SettingItem.SettingEntry(
-                stableId = "debugVideoFaultBudget",
-                nameResId = R.string.debug_video_fault_budget,
-                value = describeFaultBudget(settings.debugVideoFaultBudget),
-                onClick = {
-                    val currentIndex = faultBudgets.indexOf(settings.debugVideoFaultBudget).coerceAtLeast(0)
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.debug_video_fault_budget)
-                        .setSingleChoiceItems(faultBudgetNames, currentIndex) { dialog, which ->
-                            settings.debugVideoFaultBudget = faultBudgets[which]
-                            dialog.dismiss()
-                            updateSettingsList()
-                        }
-                        .show()
-                }
-            ))
-        }
-
-        // Sits beside the log settings because those are half of what it unlocks: with this off,
-        // another app can still connect and disconnect, but cannot rewrite this unit's setup or
-        // drive the capture.
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "allowExternalConfiguration",
-            nameResId = R.string.allow_external_configuration,
-            descriptionResId = R.string.allow_external_configuration_description,
-            isChecked = pendingAllowExternalConfiguration ?: settings.allowExternalConfiguration,
-            onCheckedChanged = { isChecked ->
-                pendingAllowExternalConfiguration = isChecked
-                checkChanges()
-                updateSettingsList()
             }
         ))
 
@@ -3357,6 +2591,8 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "logLevel",
             nameResId = R.string.log_level,
+            descriptionResId = R.string.log_level_description,
+            helpResId = R.string.log_level_help,
             value = settings.exporterLogLevel.name.lowercase().replaceFirstChar { it.uppercase() },
             onClick = {
                 val currentIndex = logLevels.indexOf(settings.exporterLogLevel)
@@ -3390,6 +2626,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "logSource",
             nameResId = R.string.log_source,
+            helpResId = R.string.log_source_help,
             value = when (settings.logSource) {
                 Settings.LogSource.LOGCAT -> getString(R.string.log_source_logcat)
                 Settings.LogSource.APPLOG_FILE -> getString(R.string.log_source_applog_file)
@@ -3425,6 +2662,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "logLocation",
             nameResId = R.string.log_location,
+            helpResId = R.string.log_location_help,
             value = when (settings.logLocation) {
                 Settings.LogLocation.DEFAULT -> getString(R.string.log_location_default)
                 Settings.LogLocation.DOWNLOADS -> getString(R.string.log_location_downloads)
@@ -3456,6 +2694,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "captureLog",
             nameResId = if (if (settings.logSource == Settings.LogSource.APPLOG_FILE) AppLog.isCapturing else LogExporter.isCapturing) R.string.stop_log_capture else R.string.start_log_capture,
+            helpResId = R.string.start_log_capture_help,
             value = when {
                 settings.exporterLogLevel == LogExporter.LogLevel.SILENT -> getString(R.string.start_log_capture_description)
                 LogExporter.isCapturing -> getString(R.string.stop_log_capture_description)
@@ -3533,6 +2772,128 @@ class SettingsFragment : Fragment() {
             }
         ))
 
+        // Lets a well-provisioned rig run the constrained video pipeline, which is otherwise only
+        // reachable on 1GB hardware we do not have. Applies on the next connection; the configure
+        // line reports the profile and marks it FORCED.
+        val memoryProfileNames = listOf("Measure") +
+            DeviceMemoryProfile.entries.map { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }
+        val memoryProfileValues = listOf<DeviceMemoryProfile?>(null) + DeviceMemoryProfile.entries
+        items.add(SettingItem.SettingEntry(
+            stableId = "debugForceMemoryProfile",
+            nameResId = R.string.debug_force_memory_profile,
+            helpResId = R.string.debug_force_memory_profile_help,
+            value = memoryProfileNames[memoryProfileValues.indexOf(settings.debugForceMemoryProfile).coerceAtLeast(0)],
+            searchKeywords = "memory profile low ram constrained buffers queue",
+            onClick = {
+                val currentIndex = memoryProfileValues.indexOf(settings.debugForceMemoryProfile).coerceAtLeast(0)
+                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                    .setTitle(R.string.debug_force_memory_profile)
+                    .setSingleChoiceItems(memoryProfileNames.toTypedArray(), currentIndex) { dialog, which ->
+                        settings.debugForceMemoryProfile = memoryProfileValues[which]
+                        dialog.dismiss()
+                        updateSettingsList()
+                    }
+                    .show()
+            }
+        ))
+
+        // Slows the feed thread so the enqueue backpressure path can be exercised on a working
+        // unit - a codec that cannot drain the negotiated rate is otherwise only reachable on
+        // hardware we do not have. Applies on the next connection, and the feed thread announces
+        // the hold loudly at start. A tool, not a preference, so applied immediately.
+        val feedHolds = listOf(0, 10, 25, 40, 100)
+        val feedHoldNames = feedHolds
+            .map { if (it == 0) "Off" else "${it}ms per frame" }
+            .toTypedArray()
+        items.add(SettingItem.SettingEntry(
+            stableId = "debugVideoFeedHold",
+            nameResId = R.string.debug_video_feed_hold,
+            helpResId = R.string.debug_video_feed_hold_help,
+            value = if (settings.debugVideoFeedHoldMs == 0) "Off" else "${settings.debugVideoFeedHoldMs}ms per frame",
+            searchKeywords = "slow decoder feed hold backpressure pacing test",
+            onClick = {
+                val currentIndex = feedHolds.indexOf(settings.debugVideoFeedHoldMs).coerceAtLeast(0)
+                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                    .setTitle(R.string.debug_video_feed_hold)
+                    .setSingleChoiceItems(feedHoldNames, currentIndex) { dialog, which ->
+                        settings.debugVideoFeedHoldMs = feedHolds[which]
+                        dialog.dismiss()
+                        updateSettingsList()
+                    }
+                    .show()
+            }
+        ))
+
+        // Deliberately corrupts the video stream so the reassembler's failure paths can be
+        // exercised on a working unit. Applies on the next connection, and every injected fault is
+        // logged loudly - see VideoFaultInjector. Applied immediately rather than through the
+        // pending/save flow, like the log level above: this is a tool, not a preference.
+        val faultModes = VideoFaultInjector.Mode.entries
+        val faultModeNames = faultModes
+            .map { it.name.lowercase().replace('_', ' ').replaceFirstChar { c -> c.uppercase() } }
+            .toTypedArray()
+        items.add(SettingItem.SettingEntry(
+            stableId = "debugVideoFaultInjection",
+            nameResId = R.string.debug_video_fault_injection,
+            helpResId = R.string.debug_video_fault_injection_help,
+            value = faultModeNames[faultModes.indexOf(settings.debugVideoFaultInjection).coerceAtLeast(0)],
+            searchKeywords = "fault injection corrupt fragment reassembly test",
+            onClick = {
+                val currentIndex = faultModes.indexOf(settings.debugVideoFaultInjection).coerceAtLeast(0)
+                MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                    .setTitle(R.string.debug_video_fault_injection)
+                    .setSingleChoiceItems(faultModeNames, currentIndex) { dialog, which ->
+                        settings.debugVideoFaultInjection = faultModes[which]
+                        dialog.dismiss()
+                        updateSettingsList()
+                    }
+                    .show()
+            }
+        ))
+
+        if (settings.debugVideoFaultInjection != VideoFaultInjector.Mode.OFF) {
+            val faultRates = listOf(10, 30, 100, 300, 1000, 3000)
+            val faultRateNames = faultRates.map { "1 in " + it }.toTypedArray()
+            items.add(SettingItem.SettingEntry(
+                stableId = "debugVideoFaultRate",
+                nameResId = R.string.debug_video_fault_rate,
+                helpResId = R.string.debug_video_fault_rate_help,
+                value = "1 in " + settings.debugVideoFaultRate,
+                onClick = {
+                    val currentIndex = faultRates.indexOf(settings.debugVideoFaultRate).coerceAtLeast(0)
+                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                        .setTitle(R.string.debug_video_fault_rate)
+                        .setSingleChoiceItems(faultRateNames, currentIndex) { dialog, which ->
+                            settings.debugVideoFaultRate = faultRates[which]
+                            dialog.dismiss()
+                            updateSettingsList()
+                        }
+                        .show()
+                }
+            ))
+
+            val faultBudgets = listOf(VideoFaultInjector.UNLIMITED_BUDGET, 5, 10, 30, 100)
+            val faultBudgetNames = faultBudgets.map { describeFaultBudget(it) }.toTypedArray()
+            items.add(SettingItem.SettingEntry(
+                stableId = "debugVideoFaultBudget",
+                nameResId = R.string.debug_video_fault_budget,
+                helpResId = R.string.debug_video_fault_budget_help,
+                value = describeFaultBudget(settings.debugVideoFaultBudget),
+                onClick = {
+                    val currentIndex = faultBudgets.indexOf(settings.debugVideoFaultBudget).coerceAtLeast(0)
+                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                        .setTitle(R.string.debug_video_fault_budget)
+                        .setSingleChoiceItems(faultBudgetNames, currentIndex) { dialog, which ->
+                            settings.debugVideoFaultBudget = faultBudgets[which]
+                            dialog.dismiss()
+                            updateSettingsList()
+                        }
+                        .show()
+                }
+            ))
+        }
+
+
         // --- Info Settings ---
         items.add(SettingItem.CategoryHeader("info", R.string.category_info))
 
@@ -3591,36 +2952,26 @@ class SettingsFragment : Fragment() {
         renderSettings(scrollState)
     }
 
-    private fun setupTabsAndSearch(view: View) {
-        settingsTabGroup = view.findViewById(R.id.settingsTabGroup)
-        searchInput = view.findViewById(R.id.settingsSearch)
-
-        settingsTabGroup?.check(if (pendingAdvancedSettings == false) R.id.tabBasic else R.id.tabAdvanced)
-        settingsTabGroup?.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
-            pendingAdvancedSettings = (checkedId == R.id.tabAdvanced)
-            checkChanges()
-            renderSettings()
-        }
-
-        searchInput?.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, count: Int, before: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) {
-                searchQuery = s?.toString() ?: ""
+    private fun setupHeader(view: View) {
+        header = SettingsHeaderController(
+            root = view,
+            advanced = settings.isAdvancedSettingsActive,
+            railCollapsed = settings.settingsRailCollapsed,
+            onBack = { handleBackPress() },
+            onReset = { startResetSettings() },
+            onSave = { saveSettings() },
+            // The tier is a view choice and saves at once, so it never counts as an unsaved change.
+            onTierChanged = { advanced ->
+                if (advanced != settings.isAdvancedSettingsActive) settings.isAdvancedSettingsActive = advanced
                 renderSettings()
-            }
-        })
-
-        // The clear (X) icon also lowers the keyboard and drops focus. Some Chinese head units
-        // cannot dismiss the keyboard easily once it is open, so give an explicit way out.
-        view.findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.settingsSearchLayout)
-            ?.setEndIconOnClickListener {
-                searchInput?.setText("")
-                searchInput?.clearFocus()
-                hideKeyboard(view)
-            }
-
+            },
+            onQueryChanged = { query ->
+                searchQuery = query
+                renderSettings()
+            },
+            onRailCollapsedChanged = { settings.settingsRailCollapsed = it }
+        )
+        updateSaveButtonState()
         applyRequestedSearchQuery()
     }
 
@@ -3637,10 +2988,7 @@ class SettingsFragment : Fragment() {
         val query = intent.getStringExtra(SettingsActivity.EXTRA_SEARCH_QUERY)
         if (query.isNullOrBlank()) return
         intent.removeExtra(SettingsActivity.EXTRA_SEARCH_QUERY)
-        searchInput?.setText(query)
-        // Focus would open the keyboard over the very rows we just filtered to, which on a short
-        // head unit panel is the whole list.
-        searchInput?.clearFocus()
+        header?.showQuery(query)
     }
 
     private fun hideKeyboard(view: View) {
@@ -3656,91 +3004,65 @@ class SettingsFragment : Fragment() {
 
     private fun renderSettings(scrollState: android.os.Parcelable? = null) {
         // While searching, the tab has no effect (search spans both tiers), so hint that.
-        settingsTabGroup?.isEnabled = searchQuery.isBlank()
-        settingsAdapter.submitList(filterSettings(fullSettingsList)) {
+        header?.setSearching(searchQuery.isNotBlank())
+        val noResults = SettingItem.InfoBanner(
+            stableId = "searchNoResults",
+            textResId = R.string.settings_search_no_results,
+            text = getString(R.string.settings_search_no_results, searchQuery.trim())
+        )
+        val visible = SettingsFilterPolicy.withNoResultsNote(filterSettings(fullSettingsList), searchQuery, noResults)
+        settingsAdapter.submitList(visible) {
             scrollState?.let { settingsRecyclerView.layoutManager?.onRestoreInstanceState(it) }
+            header?.submitCategories(categoriesOf(visible))
         }
     }
 
-    // Filters the full list by active tab / search query, keeping category headers only when
-    // at least one of their children survives (so no empty sections show).
-    private fun filterSettings(full: List<SettingItem>): List<SettingItem> {
-        val query = searchQuery.trim()
-        val result = mutableListOf<SettingItem>()
-        var pendingHeader: SettingItem.CategoryHeader? = null
-        var currentCategoryId: String? = null
-        var headerMatchesQuery = false
-
-        for (item in full) {
-            if (item is SettingItem.CategoryHeader) {
-                pendingHeader = item
-                currentCategoryId = item.stableId
-                headerMatchesQuery = query.isNotEmpty() &&
-                    getString(item.titleResId).contains(query, ignoreCase = true)
-                continue
-            }
-            if (shouldShowItem(item, currentCategoryId, query, headerMatchesQuery)) {
-                pendingHeader?.let { result.add(it); pendingHeader = null }
-                result.add(item)
-            }
-        }
-        return result
-    }
-
-    private fun shouldShowItem(
-        item: SettingItem,
-        categoryId: String?,
-        query: String,
-        headerMatchesQuery: Boolean
-    ): Boolean {
-        // The bottom Save action is always relevant when present.
-        if (item is SettingItem.ActionButton && item.stableId == "bottomSaveButton") return true
-
-        // Connection-type filter: hide settings that do not apply to the chosen connection,
-        // in BOTH tabs and in search. USB hides WiFi settings, WiFi hides USB settings,
-        // Self Mode hides both, All/unset show everything.
-        if (isHiddenByConnection(item, categoryId)) return false
-
-        if (query.isNotEmpty()) {
-            return headerMatchesQuery || searchableText(item).contains(query, ignoreCase = true)
+    /** The sections of the rendered list, for the category rail or chips. */
+    private fun categoriesOf(items: List<SettingItem>): List<SettingsCategory> =
+        items.mapIndexedNotNull { position, item ->
+            (item as? SettingItem.CategoryHeader)?.let { SettingsCategory(it.stableId, it.titleResId, position) }
         }
 
-        if (pendingAdvancedSettings == true) return true
-
-        return item.stableId in basicSettingIds
+    /** The note naming the settings the chosen connection types hide, or null when none are. */
+    private fun scopeNotice(): SettingItem.ScopeNotice? {
+        val notice = SettingsLayoutPolicy.scopeNotice(settings.showsUsb(), settings.showsWifi())
+        val (textResId, icon, filledIcon) = when (notice) {
+            SettingsLayoutPolicy.ScopeNotice.NONE -> return null
+            SettingsLayoutPolicy.ScopeNotice.WIFI_HIDDEN ->
+                Triple(R.string.settings_scope_wifi_hidden, R.drawable.ic_sym_usb, R.drawable.ic_sym_usb_fill)
+            SettingsLayoutPolicy.ScopeNotice.USB_HIDDEN ->
+                Triple(R.string.settings_scope_usb_hidden, R.drawable.ic_sym_wifi, R.drawable.ic_sym_wifi_fill)
+            SettingsLayoutPolicy.ScopeNotice.USB_AND_WIFI_HIDDEN ->
+                Triple(R.string.settings_scope_usb_wifi_hidden, R.drawable.ic_sym_devices, R.drawable.ic_sym_devices_fill)
+        }
+        return SettingItem.ScopeNotice(
+            stableId = "scopeNotice",
+            text = getString(textResId),
+            iconResId = icon,
+            filledIconResId = filledIcon,
+            actionResId = R.string.settings_scope_change,
+            onAction = { showConnectionModeDialog() }
+        )
     }
 
-    // Items scoped to a USB connection (the Wireless Connection category is the WiFi scope).
-    private val usbScopedIds = setOf("useLibusb")
+    // The rules live in SettingsFilterPolicy so they can be tested without the views.
+    private fun filterSettings(full: List<SettingItem>): List<SettingItem> =
+        SettingsFilterPolicy.filter(
+            items = full,
+            query = searchQuery,
+            advanced = settings.isAdvancedSettingsActive,
+            showsUsb = settings.showsUsb(),
+            showsWifi = settings.showsWifi(),
+            basicIds = basicSettingIds,
+            text = { getString(it) }
+        )
 
     // Resolutions this wide or more (1440p, 4K) are flagged as high-bandwidth.
     private val HIGH_BANDWIDTH_WIDTH = 2560
 
-    private fun isHiddenByConnection(item: SettingItem, categoryId: String?): Boolean {
-        if (categoryId == "wirelessConnection") return !settings.showsWifi()
-        if (item.stableId in usbScopedIds) return !settings.showsUsb()
-        return false
-    }
-
     // Text used for search matching (title + description/value where applicable).
     // Joins localized labels into a keyword blob for the settings search.
     private fun kw(vararg ids: Int): String = ids.joinToString(" ") { getString(it) }
-
-    private fun searchableText(item: SettingItem): String = when (item) {
-        is SettingItem.SettingEntry ->
-            "${item.nameOverride ?: getString(item.nameResId)} ${item.value} ${item.searchKeywords ?: ""}"
-        is SettingItem.ToggleSettingEntry ->
-            "${item.nameOverride ?: getString(item.nameResId)} ${if (item.descriptionResId != null) getString(item.descriptionResId) else ""} ${item.searchKeywords ?: ""}"
-        is SettingItem.StreamSettingEntry ->
-            "${getString(item.nameResId)} ${item.value} ${if (item.descriptionResId != null) getString(item.descriptionResId) else ""} ${item.searchKeywords ?: ""}"
-        is SettingItem.SliderSettingEntry ->
-            "${getString(item.nameResId)} ${item.value}"
-        is SettingItem.SegmentedButtonSettingEntry ->
-            "${getString(item.nameResId)} ${item.options.joinToString(" ")}"
-        is SettingItem.InfoBanner -> item.text ?: getString(item.textResId)
-        is SettingItem.ActionButton -> getString(item.textResId)
-        is SettingItem.CategoryHeader -> getString(item.titleResId)
-    }
 
     /** The chosen connection types as a readable label ("USB, WiFi"); empty shows all. */
     private fun connectionModesLabel(): String {
@@ -3829,7 +3151,7 @@ class SettingsFragment : Fragment() {
             fit, ow, oh, res.width, res.height, pendingPixelAspectRatioE4 ?: settings.pixelAspectRatioE4
         )
         val d = com.andrerinas.openheadunit.utils.AnnouncedDensityPolicy.decide(
-            stored, preset, vw, vh, par, settings.dpiFloorOverride
+            stored, preset, vw, vh, par, settings.dpiFloorOverride, ow, oh
         )
         val (sw, sh) = com.andrerinas.openheadunit.utils.AnnouncedDensityPolicy.phoneCanvas(vw, vh, par)
         val cw = com.andrerinas.openheadunit.utils.AnnouncedDensityPolicy.canvasDp(sw, d.announced)
@@ -3869,40 +3191,35 @@ class SettingsFragment : Fragment() {
             getString(R.string.self_mode)
         )
         val current = settings.connectionModes
-        val checked = BooleanArray(order.size) { order[it] in current }
+        // An empty set means "All", which the label says out loud: the three of them start checked
+        // so the dialog does not read as "none chosen".
+        val all = current.isEmpty()
+        val checked = BooleanArray(order.size) { all || order[it] in current }
+        var touched = false
         MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
             .setTitle(R.string.connection_mode)
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+                touched = true
+            }
             .setPositiveButton(android.R.string.ok) { dialog, _ ->
-                settings.connectionModes = order.filterIndexed { i, _ -> checked[i] }.toSet()
+                // Left alone, "All" stays "All" instead of becoming three explicit modes.
+                if (!(all && !touched)) {
+                    // This dialog saves immediately, so the toolbar's later Save snapshot
+                    // cannot detect the change. Apply wireless routing when it changes here.
+                    val before = wirelessRearmConfig()
+                    settings.connectionModes = order.filterIndexed { i, _ -> checked[i] }.toSet()
+                    if (WirelessRearmPolicy.requiresRearm(before, wirelessRearmConfig())) {
+                        AapService.applyWirelessSettings(requireContext(),
+                            startWireless = settings.wifiConnectionMode != WifiLauncherMode.MANUAL && settings.showsWifi())
+                    }
+                }
                 dialog.dismiss()
                 updateSettingsList()
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
-
-    private data class ImportSnapshot(
-        val wifiConnectionMode: WifiLauncherMode,
-        val helperConnectionStrategy: HelperStrategy,
-        val nativeApStrategy: NativeStrategy,
-        val bluetoothManagerServiceName: String,
-        val wirelessSelected: Boolean,
-        val wifiDirectBand: Int,
-        val fiveGhzChannel: Int,
-        val externalBtZbtTransport: Boolean,
-        val externalBtBlinkTransport: Boolean,
-        val nativeAaIgnoreExternalBt: Boolean,
-        val autoEnableHotspot: Boolean,
-        val insecureAaRfcommListener: Boolean,
-        val appLanguage: String,
-        val uiScaleSettingsPercent: Int,
-        val appTheme: Settings.AppTheme,
-        val useExtremeDarkMode: Boolean,
-        val useGradientBackground: Boolean,
-        val screenOrientation: Settings.ScreenOrientation,
-        val hudMirroring: Boolean
-    )
 
     private fun startExportSettings() {
         val options = mutableListOf<Pair<String, () -> Unit>>()
@@ -4077,7 +3394,7 @@ class SettingsFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    SettingsBackupManager.resetFromContext(appContext)
+                    SettingsBackupManager.resetFromContext(appContext, applyTheme = false)
                 }
                 handleResetSettings(snapshot, result)
             } catch (e: Exception) {
@@ -4087,27 +3404,10 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    private fun handleResetSettings(snapshot: ImportSnapshot, result: SettingsBackupManager.ResetResult) {
+    private fun handleResetSettings(snapshot: SettingsRestoreHandler.Snapshot, result: SettingsBackupManager.ResetResult) {
         val ctx = context ?: return
         settings = App.provide(ctx).settings
-        applyWirelessSideEffects(snapshot, ctx)
-
-        // Re-evaluate app theme engine to immediately apply default theme
-        AppThemeManager.reapply(ctx, settings)
-
-        // Notify Service about Night Mode changes immediately
-        val nightModeUpdateIntent = Intent(AapService.ACTION_REQUEST_NIGHT_MODE_UPDATE).apply {
-            setPackage(ctx.packageName)
-        }
-        ctx.sendBroadcast(nightModeUpdateIntent)
-
-        if (SettingsBackupManager.requiresProjectionRestart(result.changedKeys) && App.provide(ctx).commManager.isConnected) {
-            ToastUtils.showToast(ctx, ctx.getString(R.string.stopping_service), Toast.LENGTH_SHORT, force = true)
-            val stopServiceIntent = Intent(ctx, AapService::class.java).apply {
-                action = AapService.ACTION_STOP_SERVICE
-            }
-            ContextCompat.startForegroundService(ctx, stopServiceIntent)
-        }
+        val recreate = SettingsRestoreHandler.apply(ctx, settings, snapshot, result.changedKeys)
 
         hasChanges = false
         requiresRestart = false
@@ -4118,7 +3418,7 @@ class SettingsFragment : Fragment() {
 
         ToastUtils.showToast(ctx, R.string.settings_reset, Toast.LENGTH_LONG, force = true)
 
-        if (shouldRecreateAfterImport(snapshot)) {
+        if (recreate) {
             activity?.recreate()
         }
     }
@@ -4255,7 +3555,7 @@ class SettingsFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    SettingsBackupManager.importFromUri(appContext, uri)
+                    SettingsBackupManager.importFromUri(appContext, uri, applyTheme = false)
                 }
                 handleImportedSettings(snapshot, result)
             } catch (e: Exception) {
@@ -4271,7 +3571,7 @@ class SettingsFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    SettingsBackupManager.importFromFile(appContext, file)
+                    SettingsBackupManager.importFromFile(appContext, file, applyTheme = false)
                 }
                 handleImportedSettings(snapshot, result)
             } catch (e: Exception) {
@@ -4281,51 +3581,12 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    private fun createImportSnapshot(): ImportSnapshot {
-        return ImportSnapshot(
-            wifiConnectionMode = settings.wifiConnectionMode,
-            helperConnectionStrategy = settings.helperConnectionStrategy,
-            nativeApStrategy = settings.nativeApStrategy,
-            bluetoothManagerServiceName = settings.bluetoothManagerServiceName,
-            wirelessSelected = settings.showsWifi(),
-            wifiDirectBand = settings.wifiDirectBand,
-            fiveGhzChannel = settings.fiveGhzChannel,
-            externalBtZbtTransport = settings.externalBtZbtTransport,
-            externalBtBlinkTransport = settings.externalBtBlinkTransport,
-            nativeAaIgnoreExternalBt = settings.nativeAaIgnoreExternalBt,
-            autoEnableHotspot = settings.autoEnableHotspot,
-            insecureAaRfcommListener = settings.insecureAaRfcommListener,
-            appLanguage = settings.appLanguage,
-            uiScaleSettingsPercent = settings.uiScaleSettingsPercent,
-            appTheme = settings.appTheme,
-            useExtremeDarkMode = settings.useExtremeDarkMode,
-            useGradientBackground = settings.useGradientBackground,
-            screenOrientation = settings.screenOrientation,
-            hudMirroring = settings.hudMirroring
-        )
-    }
+    private fun createImportSnapshot() = SettingsRestoreHandler.capture(requireContext(), settings)
 
-    private fun handleImportedSettings(snapshot: ImportSnapshot, result: SettingsBackupManager.ImportResult) {
+    private fun handleImportedSettings(snapshot: SettingsRestoreHandler.Snapshot, result: SettingsBackupManager.ImportResult) {
         val ctx = context ?: return
         settings = App.provide(ctx).settings
-        applyWirelessSideEffects(snapshot, ctx)
-
-        // Re-evaluate app theme engine to immediately apply static or dynamic theme
-        AppThemeManager.reapply(ctx, settings)
-
-        // Notify Service about Night Mode changes immediately
-        val nightModeUpdateIntent = Intent(AapService.ACTION_REQUEST_NIGHT_MODE_UPDATE).apply {
-            setPackage(ctx.packageName)
-        }
-        ctx.sendBroadcast(nightModeUpdateIntent)
-
-        if (SettingsBackupManager.requiresProjectionRestart(result.changedKeys) && App.provide(ctx).commManager.isConnected) {
-            ToastUtils.showToast(ctx, getString(R.string.stopping_service), Toast.LENGTH_SHORT, force = true)
-            val stopServiceIntent = Intent(ctx, AapService::class.java).apply {
-                action = AapService.ACTION_STOP_SERVICE
-            }
-            ContextCompat.startForegroundService(ctx, stopServiceIntent)
-        }
+        val recreate = SettingsRestoreHandler.apply(ctx, settings, snapshot, result.changedKeys)
 
         hasChanges = false
         requiresRestart = false
@@ -4341,57 +3602,15 @@ class SettingsFragment : Fragment() {
             force = true
         )
 
-        if (shouldRecreateAfterImport(snapshot)) {
+        if (recreate) {
             activity?.recreate()
         }
     }
 
     /** What a launcher reads once at construction, for [WirelessRearmPolicy]. */
-    private fun wirelessRearmConfig() = WirelessRearmPolicy.Config(
-        wifiConnectionMode = settings.wifiConnectionMode,
-        helperConnectionStrategy = settings.helperConnectionStrategy,
-        nativeApStrategy = settings.nativeApStrategy,
-        bluetoothManagerServiceName = settings.bluetoothManagerServiceName,
-        wirelessSelected = settings.showsWifi(),
-        wifiDirectBand = settings.wifiDirectBand,
-        fiveGhzChannel = settings.fiveGhzChannel,
-        externalBtZbtTransport = settings.externalBtZbtTransport,
-        externalBtBlinkTransport = settings.externalBtBlinkTransport,
-        nativeAaIgnoreExternalBt = settings.nativeAaIgnoreExternalBt,
-        autoEnableHotspot = settings.autoEnableHotspot,
-        insecureAaRfcommListener = settings.insecureAaRfcommListener,
+    private fun wirelessRearmConfig(context: Context = requireContext()) = WirelessRearmPolicy.capture(
+        settings, Esp32RelaySession.hasSavedEsp32Relay(context)
     )
-
-    private fun applyWirelessSideEffects(snapshot: ImportSnapshot, context: Context = requireContext()) {
-        val before = WirelessRearmPolicy.Config(
-            wifiConnectionMode = snapshot.wifiConnectionMode,
-            helperConnectionStrategy = snapshot.helperConnectionStrategy,
-            nativeApStrategy = snapshot.nativeApStrategy,
-            bluetoothManagerServiceName = snapshot.bluetoothManagerServiceName,
-            wirelessSelected = snapshot.wirelessSelected,
-            wifiDirectBand = snapshot.wifiDirectBand,
-            fiveGhzChannel = snapshot.fiveGhzChannel,
-            externalBtZbtTransport = snapshot.externalBtZbtTransport,
-            externalBtBlinkTransport = snapshot.externalBtBlinkTransport,
-            nativeAaIgnoreExternalBt = snapshot.nativeAaIgnoreExternalBt,
-            autoEnableHotspot = snapshot.autoEnableHotspot,
-            insecureAaRfcommListener = snapshot.insecureAaRfcommListener,
-        )
-        if (WirelessRearmPolicy.requiresRearm(before, wirelessRearmConfig())) {
-            AapService.applyWirelessSettings(context,
-                startWireless = settings.wifiConnectionMode != WifiLauncherMode.MANUAL && settings.showsWifi())
-        }
-    }
-
-    private fun shouldRecreateAfterImport(snapshot: ImportSnapshot): Boolean {
-        return snapshot.appLanguage != settings.appLanguage ||
-            snapshot.uiScaleSettingsPercent != settings.uiScaleSettingsPercent ||
-            snapshot.appTheme != settings.appTheme ||
-            snapshot.useExtremeDarkMode != settings.useExtremeDarkMode ||
-            snapshot.useGradientBackground != settings.useGradientBackground ||
-            snapshot.screenOrientation != settings.screenOrientation ||
-            snapshot.hudMirroring != settings.hudMirroring
-    }
 
     private fun showAudioOffsetsDialog() {
         val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_audio_offsets, null)
@@ -4404,18 +3623,18 @@ class SettingsFragment : Fragment() {
         val textGuidance = dialogView.findViewById<android.widget.TextView>(R.id.text_guidance_val)
         val textSystem = dialogView.findViewById<android.widget.TextView>(R.id.text_system_val)
 
-        // Mapping: 0 to 100 on SeekBar -> 0% to 200% Gain. Default is 50 (100% Gain, 0 Offset)
-        // Offset = (seekValue - 50) * 2
-        // seekValue = (offset / 2) + 50
+        // Mapping: 0 to 250 on SeekBar -> 0% to 250% Gain. Default is 100 (100% Gain, 0 Offset)
+        // Offset = seekValue - 100
+        // seekValue = offset + 100
 
-        seekMedia.progress = ((pendingMediaVolumeOffset ?: 0) / 2) + 50
-        seekGuidance.progress = ((pendingGuidanceVolumeOffset ?: 0) / 2) + 50
-        seekSystem.progress = ((pendingSystemVolumeOffset ?: 0) / 2) + 50
+        seekMedia.progress = (pendingMediaVolumeOffset ?: 0) + 100
+        seekGuidance.progress = (pendingGuidanceVolumeOffset ?: 0) + 100
+        seekSystem.progress = (pendingSystemVolumeOffset ?: 0) + 100
 
         val updateLabels = {
-            textMedia.text = "${(seekMedia.progress * 2)}%"
-            textGuidance.text = "${(seekGuidance.progress * 2)}%"
-            textSystem.text = "${(seekSystem.progress * 2)}%"
+            textMedia.text = "${seekMedia.progress}%"
+            textGuidance.text = "${seekGuidance.progress}%"
+            textSystem.text = "${seekSystem.progress}%"
         }
         updateLabels()
 
@@ -4431,13 +3650,27 @@ class SettingsFragment : Fragment() {
         seekGuidance.setOnSeekBarChangeListener(listener)
         seekSystem.setOnSeekBarChangeListener(listener)
 
+        val promptValue = { seek: android.widget.SeekBar ->
+            showNumericInputDialog(
+                getString(R.string.enter_audio_offset_value),
+                null,
+                seek.progress
+            ) { typed ->
+                seek.progress = typed.coerceIn(0, seek.max)
+                updateLabels()
+            }
+        }
+        textMedia.setOnClickListener { promptValue(seekMedia) }
+        textGuidance.setOnClickListener { promptValue(seekGuidance) }
+        textSystem.setOnClickListener { promptValue(seekSystem) }
+
         MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
             .setTitle(R.string.audio_volume_offset)
             .setView(dialogView)
             .setPositiveButton(android.R.string.ok) { dialog, _ ->
-                pendingMediaVolumeOffset = (seekMedia.progress - 50) * 2
-                pendingGuidanceVolumeOffset = (seekGuidance.progress - 50) * 2
-                pendingSystemVolumeOffset = (seekSystem.progress - 50) * 2
+                pendingMediaVolumeOffset = seekMedia.progress - 100
+                pendingGuidanceVolumeOffset = seekGuidance.progress - 100
+                pendingSystemVolumeOffset = seekSystem.progress - 100
                 checkChanges()
                 updateSettingsList()
                 dialog.dismiss()
@@ -4763,14 +3996,17 @@ class SettingsFragment : Fragment() {
         pendingNativeApTransport ?: NativeStrategy.DEFAULT
 
     /** The Bluetooth route represented by the unsaved controls currently on screen. */
+    /** One route switch changed; the others follow, because only one route runs. */
     private fun pendingExternalBtRoute(): ExternalBtTransportPolicy.Route =
         ExternalBtTransportPolicy.route(
-            BluetoothHelper.externalBtEvidence,
+            ZbtDiscovery.snapshot(),
             pendingExternalBtZbtTransport ?: settings.externalBtZbtTransport,
             pendingNativeAaIgnoreExternalBt ?: settings.nativeAaIgnoreExternalBt,
-            ZbtDaemonReachability.cached(),
-            pendingExternalBtBlinkTransport ?: settings.externalBtBlinkTransport,
-            BluetoothHelper.fytModuleEvidence
+            blinkTransportEnabled = pendingExternalBtBlinkTransport ?: settings.externalBtBlinkTransport,
+            fytModuleEvidence = BluetoothHelper.fytModuleEvidence,
+            hctServiceAvailable = HctServiceObserver.available(requireContext()),
+            zjSocketEnabled = pendingExternalBtZjSocketTransport ?: settings.externalBtZjSocketTransport,
+            zjSocketConnects = ZjSocketProbe.answer()
         )
 
     /** The WiFi Direct band the block is currently showing settings for. */
@@ -4806,6 +4042,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "fiveGhzChannel",
             nameResId = R.string.five_ghz_channel,
+            helpResId = R.string.five_ghz_channel_hint,
             value = labels[values.indexOf(current)],
             searchKeywords = "channel 36 40 44 48 149 unii 5ghz region country band",
             onClick = { _ ->
@@ -4819,10 +4056,6 @@ class SettingsFragment : Fragment() {
                     }
                     .show()
             }
-        ))
-        items.add(SettingItem.InfoBanner(
-            stableId = "fiveGhzChannelHint",
-            textResId = R.string.five_ghz_channel_hint
         ))
     }
 
@@ -4842,6 +4075,7 @@ class SettingsFragment : Fragment() {
                 getString(R.string.stand_down_station_never)
             ),
             selectedIndex = (pendingStationStandDownMode ?: 0).coerceIn(0, 2),
+            helpResId = R.string.stand_down_station_hint,
             onOptionSelected = { index ->
                 pendingStationStandDownMode = index
                 checkChanges()
@@ -4849,13 +4083,12 @@ class SettingsFragment : Fragment() {
             }
         ))
         val overlayGranted = AppPermissions.isOverlayGranted(requireContext())
-        val hint = getString(R.string.stand_down_station_hint)
-        items.add(SettingItem.InfoBanner(
-            stableId = "stationStandDownHint",
-            textResId = R.string.stand_down_station_hint,
-            text = if (StationStandDownPolicy.isAvailable(Build.VERSION.SDK_INT, overlayGranted)) hint
-                else getString(R.string.stand_down_station_needs_overlay) + " " + hint
-        ))
+        if (!StationStandDownPolicy.isAvailable(Build.VERSION.SDK_INT, overlayGranted)) {
+            items.add(SettingItem.InfoBanner(
+                stableId = "stationStandDownOverlay",
+                textResId = R.string.stand_down_station_needs_overlay
+            ))
+        }
     }
 
     /**
@@ -4872,7 +4105,9 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.ToggleSettingEntry(
             stableId = "wifiDirectStableIdentity",
             nameResId = R.string.wifi_direct_stable_identity,
-            descriptionResId = if (appNamesGroup) R.string.wifi_direct_stable_identity_description
+            descriptionResId = if (appNamesGroup) R.string.wifi_direct_stable_identity_summary
+                else R.string.wifi_direct_stable_identity_legacy_summary,
+            helpResId = if (appNamesGroup) R.string.wifi_direct_stable_identity_description
                 else R.string.wifi_direct_stable_identity_description_legacy,
             isChecked = pendingWifiDirectStableIdentity ?: settings.wifiDirectStableIdentity,
             searchKeywords = "persistent group ssid passphrase password same network reconnect faster",
@@ -4901,6 +4136,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "wifiDirectNewIdentity",
             nameResId = R.string.wifi_direct_new_identity,
+            helpResId = R.string.wifi_direct_new_identity_help,
             // The read-back record, not the stability yardstick: that one is only written on an
             // assessed create, so it can name a group older than the one on the air.
             value = settings.wifiDirectLastReadBack?.networkName
@@ -4959,6 +4195,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "wifiDirectLastNetwork",
             nameResId = R.string.wifi_direct_last_network,
+            helpResId = R.string.wifi_direct_last_network_help,
             value = onAir?.networkName ?: getString(R.string.wifi_direct_last_network_none),
             searchKeywords = "wifi direct ssid passphrase password bssid mac address show see what is my network",
             onClick = { _ -> showWifiDirectLastNetworkDialog(onAir) }
@@ -5015,6 +4252,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SettingEntry(
             stableId = "wifiDirectGroupIdentity",
             nameResId = R.string.wifi_direct_group_identity,
+            helpResId = R.string.wifi_direct_group_identity_help,
             value = if (userSet && pair != null)
                 pair.networkName + "  ·  " + "•".repeat(pair.passphrase.length)
             else getString(R.string.wifi_direct_group_identity_auto),
@@ -5111,10 +4349,313 @@ class SettingsFragment : Fragment() {
      * Basic rather than Advanced, like the hotspot band beside it: this is the first thing to try
      * when a wireless session connects and shows no picture.
      */
+    /** Who carries the Bluetooth half of Native AA: the relay, a module, or this unit's radio. */
+    /** Which phone, and how it is woken: the Native rows that read this unit's own Bluetooth. */
+    private fun addNativeBluetoothRows(items: MutableList<SettingItem>) {
+        items.add(SettingItem.SubHeader("bluetooth", R.string.settings_bluetooth))
+
+        if (ExternalBtTransportPolicy.usesExternalModule(pendingExternalBtRoute())) {
+            items.add(SettingItem.InfoBanner(
+                stableId = "externalBtModuleControlsHint",
+                textResId = R.string.external_bt_module_controls_hint
+            ))
+            settings.lastExternalModulePhoneMac.takeIf { it.isNotBlank() }?.let { phoneMac ->
+                items.add(SettingItem.SettingEntry(
+                    stableId = "externalBtModuleLastPhone",
+                    nameResId = R.string.external_bt_module_last_phone,
+                    value = phoneMac,
+                    onClick = { }
+                ))
+            }
+        } else {
+            // Multi-Driver Selection settings for Native AA
+            val currentDriverMode = pendingNativeDriverSelectionMode ?: NativeDriverSelectionPolicy.Mode.AUTO
+            items.add(SettingItem.SegmentedButtonSettingEntry(
+                stableId = "nativeDriverSelectionMode",
+                nameResId = R.string.native_driver_selection_title,
+                helpResId = R.string.native_driver_selection_help,
+                options = listOf(
+                    getString(R.string.native_driver_selection_mode_off),
+                    getString(R.string.native_driver_selection_mode_auto),
+                    getString(R.string.native_driver_selection_mode_always)
+                ),
+                selectedIndex = currentDriverMode.id,
+                onOptionSelected = { index ->
+                    pendingNativeDriverSelectionMode = NativeDriverSelectionPolicy.Mode.fromId(index)
+                    checkChanges()
+                    updateSettingsList()
+                }
+            ))
+
+            if (currentDriverMode != NativeDriverSelectionPolicy.Mode.DISABLED) {
+                val currentTimeout = pendingNativeDriverSelectionTimeout ?: NativeDriverSelectionPolicy.DEFAULT_TIMEOUT_SEC
+                items.add(SettingItem.SliderSettingEntry(
+                    stableId = "nativeDriverSelectionTimeout",
+                    nameResId = R.string.native_driver_selection_timeout,
+                    helpResId = R.string.native_driver_selection_timeout_help,
+                    value = "${currentTimeout}s",
+                    sliderValue = currentTimeout.toFloat(),
+                    valueFrom = NativeDriverSelectionPolicy.MIN_TIMEOUT_SEC.toFloat(),
+                    valueTo = NativeDriverSelectionPolicy.MAX_TIMEOUT_SEC.toFloat(),
+                    stepSize = 1f,
+                    onValueChanged = { newVal ->
+                        pendingNativeDriverSelectionTimeout = newVal.toInt()
+                        checkChanges()
+                    }
+                ))
+
+                val currentPrefMac = pendingNativePreferredDeviceMac.orEmpty()
+                // Empty without BLUETOOTH_CONNECT: the row then shows the stored address, and
+                // tapping it asks for the permission instead of crashing the screen on open.
+                val bonded = BluetoothHelper.pairedDevicesOrEmpty(requireContext())
+                val prefDeviceName = bonded.firstOrNull { it.address.equals(currentPrefMac, ignoreCase = true) }?.name
+                    ?: if (currentPrefMac.isNotEmpty()) currentPrefMac else getString(R.string.driver_none)
+
+                items.add(SettingItem.SettingEntry(
+                    stableId = "nativePreferredDevice",
+                    nameResId = R.string.native_driver_preferred_device,
+                    helpResId = R.string.native_driver_preferred_device_help,
+                    value = prefDeviceName,
+                    onClick = { _ ->
+                        if (BluetoothHelper.canReadPairedDevices(requireContext())) {
+                            showPreferredDevicePicker()
+                        } else {
+                            preferredDevicePermissionLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                        }
+                    }
+                ))
+            }
+
+            // Which phone the wake reaches. Beside driver selection, since both choose the phone.
+            val wakeMacs = pendingNativePokeBtMacs ?: settings.nativePokeBtMacs
+            items.add(SettingItem.SettingEntry(
+                stableId = "nativePokeBt",
+                nameResId = R.string.native_poke_bt_label,
+                helpResId = R.string.native_poke_bt_help,
+                value = BluetoothDevicePicker.summaryFor(requireContext(), wakeMacs)
+                    ?: getString(R.string.bt_device_not_set),
+                onClick = { _ -> showWakeDevicePicker() }
+            ))
+
+            // Only asked when nothing is chosen: a chosen device is never widened.
+            if (wakeMacs.isEmpty()) {
+                items.add(SettingItem.ToggleSettingEntry(
+                    stableId = "nativePokeAllPaired",
+                    nameResId = R.string.native_poke_all_paired_label,
+                    descriptionResId = R.string.native_poke_all_paired_summary,
+                    helpResId = R.string.native_poke_all_paired_description,
+                    isChecked = pendingNativePokeAllPaired ?: settings.nativePokeAllPairedDevices,
+                    onCheckedChanged = { isChecked ->
+                        pendingNativePokeAllPaired = isChecked
+                        checkChanges()
+                    }
+                ))
+            }
+
+            val currentServiceName = pendingBluetoothManagerServiceName ?: "bluetooth_manager"
+            items.add(SettingItem.SettingEntry(
+                stableId = "bluetoothAdapterServiceName",
+                nameResId = R.string.bluetooth_adapter_label,
+                helpResId = R.string.bluetooth_adapter_description,
+                value = BluetoothHelper.getAdapterDescription(requireContext(), currentServiceName),
+                onClick = { _ ->
+                    val serviceNames = BluetoothHelper.listBluetoothServices()
+                    val displayNames = serviceNames.map { name ->
+                        BluetoothHelper.getAdapterDescription(requireContext(), name)
+                    }.toTypedArray()
+
+                    val selectedIndex = serviceNames.indexOf(currentServiceName).coerceAtLeast(0)
+
+                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                        .setTitle(R.string.select_bt_adapter)
+                        .setSingleChoiceItems(displayNames, selectedIndex) { dialog, which ->
+                            dialog.dismiss()
+                            pendingBluetoothManagerServiceName = serviceNames[which]
+                            checkChanges()
+                            updateSettingsList()
+                        }
+                        .show()
+                }
+            ))
+
+            // An action, not a switch: the wake's cost is a property of this unit's own Bluetooth
+            // stack, which is measured rather than asked. What a user can do is ask for the
+            // measurement again, which is the only way back for a unit condemned by one reading.
+            items.add(SettingItem.SettingEntry(
+                stableId = "nativeAaWakeRemeasure",
+                nameResId = R.string.native_aa_wake_remeasure,
+                helpResId = R.string.native_aa_wake_remeasure_help,
+                value = getString(
+                    when (NativeAaWakeDamagePolicy.Verdict.of(settings.nativeAaWakeDamageVerdict)) {
+                        NativeAaWakeDamagePolicy.Verdict.UNKNOWN -> R.string.native_aa_wake_verdict_unmeasured
+                        NativeAaWakeDamagePolicy.Verdict.SAFE -> R.string.native_aa_wake_verdict_safe
+                        NativeAaWakeDamagePolicy.Verdict.DESTRUCTIVE -> R.string.native_aa_wake_verdict_destructive
+                    }
+                ),
+                searchKeywords = "bluetooth wake poke hands-free handsfree link reset measure again",
+                onClick = { _ ->
+                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                        .setTitle(R.string.native_aa_wake_remeasure)
+                        .setMessage(R.string.native_aa_wake_remeasure_confirm)
+                        .setPositiveButton(android.R.string.ok) { _, _ ->
+                            settings.nativeAaWakeDamageVerdict = 0
+                            settings.nativeAaRadioCycleVerdict = 0
+                            settings.nativeAaWakeArmingsWithoutSession = 0
+                            ToastUtils.showToast(
+                                requireContext(),
+                                R.string.native_aa_wake_remeasure_done,
+                                Toast.LENGTH_LONG,
+                                force = true
+                            )
+                            updateSettingsList()
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+            ))
+        }
+    }
+
+    private fun addBluetoothRouteRows(items: MutableList<SettingItem>) {
+        val discovery = ZbtDiscovery.snapshot()
+        val fyt = BluetoothHelper.fytModuleEvidence
+        val hct = HctServiceObserver.available(requireContext())
+        val current = ExternalBtTransportPolicy.choiceOf(pendingRouteSwitches())
+        // Not on FYT module units, which have no ZLink daemon; the route refuses ZBT there.
+        val zbtOffered = discovery.decision.available && fyt == null
+        val choices = ExternalBtTransportPolicy.routeChoices(
+            current,
+            moduleDetected = ExternalBtTransportPolicy.externalModuleDetected(discovery, fyt, hct, ZjSocketProbe.answer()),
+            zbtOffered = zbtOffered,
+            zjOffered = ExternalBtTransportPolicy.showZjSocketToggle(
+                discovery, fyt, ExternalBtPolicy.ZJ_SOCKET_PATHS.any { File(it).exists() }, false),
+            blinkOffered = ExternalBtTransportPolicy.showBlinkToggle(fyt, false),
+            esp32Supported = Esp32RelaySession.isSupported(),
+        )
+        // One option is no choice: below API 23 with no module there is only Automatic.
+        if (choices.size > 1) items.add(SettingItem.SettingEntry(
+            stableId = "bluetoothLink",
+            nameResId = R.string.bt_link_title,
+            value = routeChoiceLabel(current),
+            descriptionResId = R.string.bt_link_summary,
+            helpResId = routeChoiceHelp(current, discovery.decision.requiresIdentity || hct, fyt),
+            searchKeywords = "route external bluetooth module zlink zbt zj socket fyt blink duduauto esp32 relay board android radio",
+            onClick = { showRouteChoiceDialog(choices, current) }
+        ))
+
+        if (current == ExternalBtTransportPolicy.RouteChoice.ESP32) {
+            val store = Esp32RelayStore(requireContext())
+            items.add(SettingItem.SettingEntry(
+                stableId = "Esp32Relay",
+                nameResId = R.string.esp32_relay_settings_title,
+                value = store.deviceName ?: store.deviceAddress ?: getString(R.string.esp32_relay_settings_summary),
+                searchKeywords = "bluetooth relay board esp32 pair disconnect ble openhu",
+                onClick = {
+                    // That page saves at once, so it must open on the relay this row chose.
+                    applyPendingEsp32Relay()
+                    try {
+                        findNavController().navigate(R.id.action_settingsFragment_to_esp32RelaySettingsFragment)
+                    } catch (_: Exception) { }
+                }
+            ))
+        }
+
+        // Beside the choice, since its help says to run the test before choosing the module.
+        if (zbtOffered || current == ExternalBtTransportPolicy.RouteChoice.ZBT) {
+            items.add(SettingItem.SettingEntry(
+                stableId = "zbtProbe",
+                nameResId = R.string.zbt_probe_title,
+                helpResId = R.string.zbt_probe_help,
+                value = zbtProbeResult ?: getString(R.string.zbt_probe_idle),
+                searchKeywords = "zbt zlink external bluetooth module probe test vendor daemon rfcomm",
+                onClick = { _ -> confirmAndRunZbtProbe() }
+            ))
+        }
+    }
+
+    /** The route switches as this screen holds them, the relay's included. */
+    private fun pendingRouteSwitches() = ExternalBtTransportPolicy.RouteSwitches(
+        blink = pendingExternalBtBlinkTransport ?: settings.externalBtBlinkTransport,
+        zjSocket = pendingExternalBtZjSocketTransport ?: settings.externalBtZjSocketTransport,
+        zbt = pendingExternalBtZbtTransport ?: settings.externalBtZbtTransport,
+        androidRadio = pendingNativeAaIgnoreExternalBt ?: settings.nativeAaIgnoreExternalBt,
+        esp32 = Esp32RelaySession.isSupported() &&
+            (pendingEsp32RelayEnabled ?: Esp32RelayStore(requireContext()).enabled),
+    )
+
+    private fun routeChoiceLabel(choice: ExternalBtTransportPolicy.RouteChoice): String = getString(when (choice) {
+        ExternalBtTransportPolicy.RouteChoice.AUTOMATIC -> R.string.bt_link_automatic
+        ExternalBtTransportPolicy.RouteChoice.ANDROID_RADIO -> R.string.bt_link_this_unit
+        ExternalBtTransportPolicy.RouteChoice.ZBT -> R.string.bt_link_zlink
+        ExternalBtTransportPolicy.RouteChoice.ZJ_SOCKET -> R.string.bt_link_zj
+        ExternalBtTransportPolicy.RouteChoice.BLINK -> R.string.bt_link_blink
+        ExternalBtTransportPolicy.RouteChoice.ESP32 ->
+            if (Esp32RelayStore(requireContext()).deviceAddress == null) R.string.bt_link_esp32_unpaired
+            else R.string.bt_link_esp32
+    })
+
+    /** The (?) explains the choice in force, so each choice keeps its own warning. */
+    private fun routeChoiceHelp(choice: ExternalBtTransportPolicy.RouteChoice, candidate: Boolean, fyt: String?): Int = when (choice) {
+        ExternalBtTransportPolicy.RouteChoice.AUTOMATIC -> R.string.bt_link_help
+        ExternalBtTransportPolicy.RouteChoice.ANDROID_RADIO ->
+            if (candidate && fyt == null) R.string.native_aa_candidate_android_radio_description
+            else R.string.native_aa_ignore_external_bt_description
+        ExternalBtTransportPolicy.RouteChoice.ZBT ->
+            if (ZbtDiscovery.snapshot().decision.requiresIdentity) R.string.external_bt_candidate_transport_description
+            else R.string.external_bt_transport_description
+        ExternalBtTransportPolicy.RouteChoice.ZJ_SOCKET -> R.string.external_bt_zj_socket_transport_description
+        ExternalBtTransportPolicy.RouteChoice.BLINK -> R.string.external_bt_blink_transport_description
+        ExternalBtTransportPolicy.RouteChoice.ESP32 -> R.string.esp32_relay_enabled_help
+    }
+
+    private fun showRouteChoiceDialog(
+        choices: List<ExternalBtTransportPolicy.RouteChoice>,
+        current: ExternalBtTransportPolicy.RouteChoice,
+    ) {
+        val labels = choices.map { routeChoiceLabel(it) }.toTypedArray()
+        MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+            .setTitle(R.string.bt_link_title)
+            .setSingleChoiceItems(labels, choices.indexOf(current).coerceAtLeast(0)) { dialog, which ->
+                dialog.dismiss()
+                setRouteChoice(choices[which])
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** One choice, because only one route runs: every other switch goes off with it. */
+    private fun setRouteChoice(choice: ExternalBtTransportPolicy.RouteChoice) {
+        val next = ExternalBtTransportPolicy.switchesFor(choice)
+        pendingExternalBtBlinkTransport = next.blink
+        pendingExternalBtZjSocketTransport = next.zjSocket
+        pendingExternalBtZbtTransport = next.zbt
+        pendingNativeAaIgnoreExternalBt = next.androidRadio
+        if (Esp32RelaySession.isSupported()) pendingEsp32RelayEnabled = next.esp32
+        checkChanges()
+        updateSettingsList()
+    }
+
+    /** Writes the relay's master switch the way its own page does. */
+    private fun applyPendingEsp32Relay() {
+        val on = pendingEsp32RelayEnabled ?: return
+        pendingEsp32RelayEnabled = null
+        val store = Esp32RelayStore(requireContext())
+        if (on == store.enabled) return
+        store.enabled = on
+        if (!on) Esp32RelaySession.close()
+        Esp32RelaySession.syncWatchdog(requireContext())
+    }
+
+    private fun esp32RelayChangePending(): Boolean {
+        val on = pendingEsp32RelayEnabled ?: return false
+        return on != Esp32RelayStore(context ?: return false).enabled
+    }
+
     private fun addWifiDirectBandSetting(items: MutableList<SettingItem>) {
         items.add(SettingItem.SegmentedButtonSettingEntry(
             stableId = "wifiDirectBand",
             nameResId = R.string.wifi_direct_band,
+            helpResId = R.string.wifi_direct_band_hint,
             options = listOf(
                 getString(R.string.wifi_direct_band_auto),
                 getString(R.string.wifi_direct_band_5ghz),
@@ -5124,15 +4665,50 @@ class SettingsFragment : Fragment() {
             onOptionSelected = { index ->
                 pendingWifiDirectBand = index
                 checkChanges()
-                // The upper-band toggle below appears and disappears with this choice, so the list
-                // is rebuilt rather than only the row redrawn.
+                // The channel row below appears and disappears with this choice, so the list is
+                // rebuilt rather than only the row redrawn.
                 updateSettingsList()
             }
         ))
-        items.add(SettingItem.InfoBanner(
-            stableId = "wifiDirectBandHint",
-            textResId = R.string.wifi_direct_band_hint
+    }
+
+    /** A recovery for a stuck WiFi Direct stack, so it sits below the band and channel choices. */
+    private fun addAutoRestartWifiSetting(items: MutableList<SettingItem>) {
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "autoRestartWifiWhenP2pStuck",
+            nameResId = R.string.auto_restart_wifi_title,
+            descriptionResId = R.string.auto_restart_wifi_summary,
+            helpResId = R.string.auto_restart_wifi_description,
+            isChecked = pendingAutoRestartWifi ?: settings.autoRestartWifiWhenP2pStuck,
+            onCheckedChanged = { isChecked ->
+                pendingAutoRestartWifi = isChecked
+                checkChanges()
+                updateSettingsList()
+                if (isChecked) probeWifiRestartRoute()
+            }
         ))
+    }
+
+    /**
+     * Ask for root, or run one ADB command, now, while the user is at the settings screen. Asking
+     * later would put a root prompt or "Allow USB debugging?" in front of a driver.
+     */
+    private fun probeWifiRestartRoute() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val rootGranted = WifiStackRecovery.requestRoot()
+            settings.wifiRestartRootGranted = rootGranted
+            val adbVerified = !rootGranted &&
+                WifiStackRecovery.availableRoute() == OemAppManager.ExecutionBackend.ADB &&
+                WifiStackRecovery.verifyAdb(ctx.applicationContext)
+            settings.wifiRestartAdbVerified = adbVerified
+            val message = when {
+                rootGranted -> R.string.auto_restart_wifi_root_granted
+                adbVerified -> R.string.auto_restart_wifi_adb
+                else -> R.string.auto_restart_wifi_unavailable
+            }
+            ToastUtils.showToast(ctx, message, Toast.LENGTH_LONG, force = true)
+        }
     }
 
     /**
@@ -5146,6 +4722,7 @@ class SettingsFragment : Fragment() {
         items.add(SettingItem.SegmentedButtonSettingEntry(
             stableId = "hotspotBand",
             nameResId = R.string.hotspot_band,
+            helpResId = R.string.hotspot_band_hint,
             options = listOf(
                 getString(R.string.hotspot_band_auto),
                 getString(R.string.hotspot_band_5ghz),
@@ -5160,17 +4737,14 @@ class SettingsFragment : Fragment() {
                 // changes what we ask the radio for, not what this unit can tell a phone.
             }
         ))
-        items.add(SettingItem.InfoBanner(
-            stableId = "hotspotBandHint",
-            textResId = R.string.hotspot_band_hint
-        ))
     }
 
     private fun addHotspotToggle(items: MutableList<SettingItem>) {
         items.add(SettingItem.ToggleSettingEntry(
             stableId = "autoEnableHotspot",
             nameResId = R.string.auto_enable_hotspot,
-            descriptionResId = R.string.auto_enable_hotspot_description,
+            descriptionResId = R.string.auto_enable_hotspot_summary,
+            helpResId = R.string.auto_enable_hotspot_description,
             isChecked = pendingAutoEnableHotspot ?: false,
             onCheckedChanged = { isChecked ->
                 if (isChecked) {
@@ -5311,10 +4885,14 @@ class SettingsFragment : Fragment() {
     }
 
     private fun handleNativeAaSelection() {
-        // An external Bluetooth module is not a "might not work" — the phone is bonded to a chip
-        // this app cannot write to, so say so plainly and name the evidence instead of offering
-        // the generic "try it anyway".
-        val externalBtEvidence = BluetoothHelper.externalBtEvidence
+        // Retain the existing marker-specific explanation: the phone may be bonded to a chip
+        // outside Android's paired-device list, so a generic compatibility dialog is insufficient.
+        // Known external-module markers and firmware candidates both justify checking ZBT.
+        // Candidates get the normal Android compatibility dialog if the bridge is unconfirmed;
+        // only established external-module evidence can justify the module-specific refusal.
+        val discovery = ZbtDiscovery.snapshot()
+        val measurement = ZbtDiscovery.measurement(discovery.decision)
+        val externalBtEvidence = measurement.decision.evidence
         if (externalBtEvidence != null) {
             // Unless there is a route to that chip, in which case the flat refusal below would be
             // wrong: either the user turned the transport on, or the daemon answered when asked.
@@ -5322,18 +4900,32 @@ class SettingsFragment : Fragment() {
             // ZBT only counts off FYT module units, where the route can actually take it.
             val chosen = ((pendingExternalBtZbtTransport ?: settings.externalBtZbtTransport) &&
                 BluetoothHelper.fytModuleEvidence == null) ||
-                (pendingExternalBtBlinkTransport ?: settings.externalBtBlinkTransport)
+                (pendingExternalBtBlinkTransport ?: settings.externalBtBlinkTransport) ||
+                (pendingExternalBtZjSocketTransport ?: settings.externalBtZjSocketTransport)
             externalBtRouteJob?.cancel()
             externalBtRouteJob = viewLifecycleOwner.lifecycleScope.launch {
                 val viaModule = if (chosen) true else if (BluetoothHelper.fytModuleEvidence != null) false else {
-                    ZbtDaemonReachability.cached()
-                        ?: withContext(Dispatchers.IO) { ZbtDaemonReachability.resolve() }
+                    discovery.reachable
+                        ?: withContext(Dispatchers.IO) {
+                            measurement.resolve(
+                                cacheIdentityRefusal = false
+                            )
+                        }
                 }
                 if (!isAdded) return@launch
-                showExternalBtNativeAaDialog(externalBtEvidence, viaModule)
+                if (measurement.fallsBackToAndroid && !viaModule) {
+                    showAndroidNativeAaCompatibility()
+                } else showExternalBtNativeAaDialog(externalBtEvidence, viaModule)
             }
             return
         }
+        showAndroidNativeAaCompatibility()
+    }
+
+    // Extracted from the no-external-marker branch of handleNativeAaSelection. An unconfirmed
+    // firmware candidate needs that same Android check and dialog, not the module refusal.
+    // Keep both callers on this implementation so their compatibility advice stays identical.
+    private fun showAndroidNativeAaCompatibility() {
         if (NativeAaHandshakeManager.checkCompatibility(requireContext())) {
             MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
                 .setTitle(R.string.supported_nativeaa)
@@ -5650,11 +5242,11 @@ class SettingsFragment : Fragment() {
             when (backend) {
                 OemAppManager.ExecutionBackend.ROOT -> {
                     tvBackendStatus.setText(R.string.oem_app_backend_root)
-                    tvBackendStatus.setTextColor(ContextCompat.getColor(context, R.color.brand_teal))
+                    tvBackendStatus.setTextColor(ContextCompat.getColor(context, R.color.brand_primary))
                 }
                 OemAppManager.ExecutionBackend.ADB -> {
                     tvBackendStatus.setText(R.string.oem_app_backend_adb)
-                    tvBackendStatus.setTextColor(ContextCompat.getColor(context, R.color.brand_teal))
+                    tvBackendStatus.setTextColor(ContextCompat.getColor(context, R.color.brand_primary))
                 }
                 OemAppManager.ExecutionBackend.NONE -> {
                     tvBackendStatus.setText(R.string.oem_app_backend_none)
@@ -5777,12 +5369,19 @@ class SettingsFragment : Fragment() {
                                 UpdateChecker.openPlayStore(ctx)
                             }
                         } else {
-                            builder.setPositiveButton(R.string.open_github_releases) { _, _ ->
-                                val link = UpdateLinkPolicy.linkToOpen(
-                                    info.releaseUrl, info.apkUrl, ConscryptInitializer.isNeededForTls12()
-                                )
-                                AppLog.i("SettingsFragment: opening update link $link")
+                            val (primary, secondary) = UpdateLinkPolicy.choices(info.apkUrl)
+                            val open = { choice: UpdateLinkPolicy.Choice ->
+                                val apk = choice == UpdateLinkPolicy.Choice.APK
+                                val link = if (apk) info.apkUrl ?: info.releaseUrl else info.releaseUrl
+                                AppLog.i("SettingsFragment: opening update link (${if (apk) "apk" else "release page"}) $link")
                                 UpdateChecker.openGitHubReleases(ctx, link)
+                            }
+                            val label = { choice: UpdateLinkPolicy.Choice ->
+                                if (choice == UpdateLinkPolicy.Choice.APK) R.string.download_apk else R.string.open_github_releases
+                            }
+                            builder.setPositiveButton(label(primary)) { _, _ -> open(primary) }
+                            if (secondary != null) {
+                                builder.setNeutralButton(label(secondary)) { _, _ -> open(secondary) }
                             }
                         }
                         builder.show()

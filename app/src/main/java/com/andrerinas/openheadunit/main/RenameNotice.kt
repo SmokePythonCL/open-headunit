@@ -2,10 +2,10 @@ package com.andrerinas.openheadunit.main
 
 import android.app.Activity
 import android.content.pm.PackageManager
-import android.os.Build
 import android.view.WindowManager
 import androidx.appcompat.app.AlertDialog
 import com.andrerinas.openheadunit.R
+import com.andrerinas.openheadunit.utils.ActivityState
 import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.Settings
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -23,9 +23,10 @@ object RenameNotice {
 
     private var dialog: AlertDialog? = null
 
+    fun isShowing(): Boolean = dialog?.isShowing == true
+
     fun maybeShow(activity: Activity?, settings: Settings) {
-        if (activity == null || activity.isFinishing) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed) return
+        if (activity == null || ActivityState.isGone(activity)) return
         if (settings.renameNoticeShown) return
         if (dialog?.isShowing == true) return
         if (settings.onboardingVersion < OnboardingActivity.CURRENT_ONBOARDING_VERSION) return

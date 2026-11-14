@@ -1,21 +1,35 @@
 package com.andrerinas.openheadunit.utils
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
+import androidx.core.content.ContextCompat
 import com.andrerinas.openheadunit.App
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.esp32.Esp32RelayProtocol
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.esp32.Esp32RelayStore
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.DriverCandidatePolicy
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NamedPhonePolicy
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 import com.andrerinas.openheadunit.connection.wifi.MacAddressPolicy
+import com.andrerinas.openheadunit.utils.bluetooth.BluetoothPeerDiscovery
+import com.andrerinas.openheadunit.utils.bluetooth.BluetoothPeerInventory
 
 object BluetoothHelper {
 
+    /**
+     * Reads app settings, requiring an initialized app component and an unlocked caller.
+     * A configured custom service may fall back to [getDefaultAdapter] when lookup fails.
+     * Null means no exposed manager/radio, not a generic permission-error result;
+     * settings access and default lookup exceptions can still propagate.
+     */
     fun getBluetoothAdapter(context: Context): BluetoothAdapter? {
         val settings = App.provide(context).settings
         val serviceName = settings.bluetoothManagerServiceName
@@ -44,9 +58,14 @@ object BluetoothHelper {
         return getDefaultAdapter(context)
     }
 
+    /**
+     * Uses the optional system BluetoothManager on API 18+, or the legacy lookup on older platforms.
+     * Absence returns null so callers can keep the home screen and non-Bluetooth routes usable.
+     * Lookup exceptions propagate to the caller.
+     */
     private fun getDefaultAdapter(context: Context): BluetoothAdapter? {
         return if (Build.VERSION.SDK_INT >= 18) {
-            (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+            (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
         } else {
             @Suppress("DEPRECATION")
             BluetoothAdapter.getDefaultAdapter()
@@ -260,7 +279,11 @@ object BluetoothHelper {
      * devices nothing could classify, never the ones ruled out. Those stay reachable by a
      * deliberate tap under "Show all"; nothing automatic reaches for them.
      */
-    class DriverCandidates(val all: List<DriverCandidate>, val presenceReadable: Boolean) {
+    class DriverCandidates(
+        val all: List<DriverCandidate>,
+        val presenceReadable: Boolean,
+        val inventory: BluetoothPeerInventory
+    ) {
         val offeredVerdict: DriverCandidatePolicy.Verdict =
             DriverCandidatePolicy.offeredVerdict(all.map { it.verdict })
         val offered: List<BluetoothDevice> =
@@ -279,8 +302,48 @@ object BluetoothHelper {
             mac?.let { m -> all.firstOrNull { it.device.address.equals(m, ignoreCase = true) }?.device }
     }
 
+    /** The bonded devices as the name resolver reads them: the remote name and, from API 30, the alias. */
+    @SuppressLint("MissingPermission")
+    fun pairedForNaming(candidates: DriverCandidates): List<NamedPhonePolicy.Paired> =
+        candidates.all.map { c ->
+            val names = ArrayList<String>(2)
+            try { c.device.name?.let { names.add(it) } } catch (_: Exception) { }
+            if (Build.VERSION.SDK_INT >= 30) {
+                try { c.device.alias?.let { names.add(it) } } catch (_: Exception) { }
+            }
+            NamedPhonePolicy.Paired(c.device.address, names, c.verdict)
+        }
+
     @Volatile
     private var lastCandidateSummary: String? = null
+
+    /**
+     * Whether the app may list the paired devices and read their names. Android 12 (API 31) made
+     * that a runtime permission, BLUETOOTH_CONNECT; before it the install-time BLUETOOTH
+     * permission covers it.
+     */
+    fun canReadPairedDevices(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * The paired devices, or an empty list when there is no adapter or the app may not read them.
+     * Never throws: a settings screen that lists them used to crash on open on Android 12+ when
+     * BLUETOOTH_CONNECT had not been granted yet (a fresh install that skipped the setup wizard).
+     */
+    @SuppressLint("MissingPermission")
+    fun pairedDevicesOrEmpty(context: Context): List<BluetoothDevice> {
+        if (!canReadPairedDevices(context)) return emptyList()
+        val adapter = getBluetoothAdapter(context) ?: return emptyList()
+        return try {
+            adapter.bondedDevices?.toList() ?: emptyList()
+        } catch (e: SecurityException) {
+            // Granted but refused anyway: some head unit ROMs guard the adapter more tightly.
+            AppLog.w("BluetoothHelper: paired devices refused: ${e.message}")
+            emptyList()
+        }
+    }
 
     /**
      * The bonded devices classified for driver selection and the wake poke. Enumerated every poke
@@ -288,8 +351,13 @@ object BluetoothHelper {
      */
     @SuppressLint("MissingPermission")
     fun driverCandidates(context: Context, preferredMac: String, lastConnectedMac: String): DriverCandidates {
-        val adapter = try { getBluetoothAdapter(context) } catch (e: Exception) { null }
-        val bonded = try { adapter?.bondedDevices?.toList() ?: emptyList() } catch (e: Exception) { emptyList() }
+        val discovery = BluetoothPeerDiscovery.read(context)
+        // Manufacturer-only entries remain in the inventory for explanation, not in the Android
+        // wake targets. On HCT's legacy stack ordinary connect() uses goc_spp even for an AA UUID;
+        // manufacturing a BluetoothDevice from a cached MAC does not select the AA carrier.
+        // When the Bluetooth relay is off, hide OpenHU-BT-Relay bonds from the driver list.
+        val hideEsp32RelayBonds = !Esp32RelayStore(context).enabled
+        val bonded = discovery.androidDevices.filterNot { hideEsp32RelayBonds && isEsp32RelayBond(it) }
         var presenceReadable = false
         val all = bonded.map { device ->
             val state = deviceConnectionState(device)
@@ -301,7 +369,7 @@ object BluetoothHelper {
             )
             DriverCandidate(device, classification, state == true)
         }
-        val candidates = DriverCandidates(all, presenceReadable)
+        val candidates = DriverCandidates(all, presenceReadable, discovery.inventory)
         val counts = DriverCandidatePolicy.Verdict.entries.joinToString(", ") { verdict ->
             "${all.count { it.verdict == verdict }} ${verdict.name.lowercase().replace('_', ' ')}"
         }
@@ -309,7 +377,8 @@ object BluetoothHelper {
             "${it.device.name} (${it.classification.reason.name.lowercase().replace('_', ' ')})"
         }
         val summary = "BluetoothHelper: driver candidates: $counts" +
-            if (hidden.isEmpty()) "" else " - hidden: $hidden"
+            (if (hidden.isEmpty()) "" else " - hidden: $hidden") +
+            "; discovery: ${discovery.inventory.diagnostic()}"
         if (summary != lastCandidateSummary) {
             lastCandidateSummary = summary
             AppLog.i(summary)
@@ -353,6 +422,12 @@ object BluetoothHelper {
     private fun deviceClassOf(device: BluetoothDevice): Int =
         try { device.bluetoothClass?.deviceClass ?: 0 } catch (e: Exception) { 0 }
 
+    @SuppressLint("MissingPermission")
+    private fun isEsp32RelayBond(device: BluetoothDevice): Boolean {
+        val name = try { device.name } catch (_: Exception) { null }
+        return Esp32RelayProtocol.isEsp32RelayDeviceName(name)
+    }
+
     /**
      * Whether one device may stand as a phone, meaning it was not ruled out. Lists go through
      * [driverCandidates]; this serves the pickers that ask about one device at a time.
@@ -360,9 +435,14 @@ object BluetoothHelper {
     fun isLikelyPhone(
         device: BluetoothDevice,
         preferredMac: String = "",
-        lastConnectedMac: String = ""
-    ): Boolean = classifyDevice(device, pinFor(device, preferredMac, lastConnectedMac)).verdict !=
-        DriverCandidatePolicy.Verdict.NOT_A_PHONE
+        lastConnectedMac: String = "",
+        context: Context? = null
+    ): Boolean {
+        val hideEsp32Relay = context == null || !Esp32RelayStore(context).enabled
+        if (hideEsp32Relay && isEsp32RelayBond(device)) return false
+        return classifyDevice(device, pinFor(device, preferredMac, lastConnectedMac)).verdict !=
+            DriverCandidatePolicy.Verdict.NOT_A_PHONE
+    }
 
 
     /**
