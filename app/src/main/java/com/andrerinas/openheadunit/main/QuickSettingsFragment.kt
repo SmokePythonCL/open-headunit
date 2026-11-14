@@ -213,6 +213,47 @@ class QuickSettingsFragment : DialogFragment() {
             }
         ))
 
+        if (settings.enableVehicleFeatures) {
+            items.add(SettingItem.CategoryHeader("vehicleQuick", R.string.category_vehicle_carplay))
+
+            val carState = com.andrerinas.openheadunit.utils.TopwayCarState.telemetryState
+            val summary = buildString {
+                append("${carState.speedKmh?.toInt() ?: 0} km/h · ${carState.rpm ?: 0} RPM")
+                carState.batteryVoltage?.let { if (it > 0f) append(" · %.1fV".format(it)) }
+                carState.coolantTempC?.let { append(" · ${it}°C") }
+            }
+            items.add(SettingItem.SettingEntry(
+                stableId = "quickVehicleTelemetry",
+                nameResId = R.string.vehicle_telemetry_title,
+                value = summary,
+                onClick = { updateSettingsList() }
+            ))
+
+            items.add(SettingItem.SettingEntry(
+                stableId = "quickClimateTrigger",
+                nameResId = R.string.vehicle_settings_quick_climate_header,
+                value = getString(R.string.vehicle_settings_quick_climate_trigger),
+                onClick = {
+                    val modes = arrayOf(
+                        getString(R.string.vehicle_climate_rapid_cooling),
+                        getString(R.string.vehicle_climate_one_button_warm),
+                        getString(R.string.vehicle_climate_haze_pattern),
+                        getString(R.string.vehicle_climate_parking_mode),
+                        getString(R.string.vehicle_climate_care_baby),
+                        getString(R.string.vehicle_climate_smoking_mode),
+                        getString(R.string.vehicle_climate_rain_snow),
+                    )
+                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                        .setTitle(R.string.vehicle_settings_quick_climate_header)
+                        .setItems(modes) { _, which ->
+                            com.andrerinas.openheadunit.utils.TopwayCarState.writeDfmSetting(0x8A, 1, which + 1)
+                        }
+                        .setNegativeButton(R.string.cancel, null)
+                        .show()
+                }
+            ))
+        }
+
         // --- System & Safety ---
         items.add(SettingItem.CategoryHeader("system", R.string.category_automation))
 

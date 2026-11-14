@@ -55,6 +55,13 @@ object SettingsBackupManager {
 
     internal val backupKeys = linkedMapOf(
         "advanced-settings-active" to ValueType.BOOLEAN,
+        "enable-vehicle-features" to ValueType.BOOLEAN,
+        "send-vehicle-telemetry" to ValueType.BOOLEAN,
+        "show-vehicle-osd" to ValueType.BOOLEAN,
+        "gala-speed-volume" to ValueType.INT,
+        "enable-carplay" to ValueType.BOOLEAN,
+        "carplay-wireless-enabled" to ValueType.BOOLEAN,
+        "last-connected-protocol" to ValueType.STRING,
         "settings-rail-collapsed" to ValueType.BOOLEAN,
         "connection-modes" to ValueType.STRING_SET,
         "primary-connection" to ValueType.INT,

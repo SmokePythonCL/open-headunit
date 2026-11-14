@@ -2912,6 +2912,10 @@ class Settings(private val context: Context) {
         get() = prefs.getBoolean("show-vehicle-osd", true)
         set(value) = prefs.edit().putBoolean("show-vehicle-osd", value).apply()
 
+    var fakeSpeed: Boolean
+        get() = prefs.getBoolean("fake-speed", false)
+        set(value) = prefs.edit().putBoolean("fake-speed", value).apply()
+
     // Speed-sensitive volume adjustment (GALA): 0 = Off, 1 = Low, 2 = Medium, 3 = High
     var galaSpeedVolume: Int
         get() = prefs.getInt("gala-speed-volume", 0)
@@ -2955,6 +2959,44 @@ class Settings(private val context: Context) {
     var externalBtZjSocketTransport: Boolean
         get() = prefs.getBoolean("external-bt-zj-socket-transport", false)
         set(value) = prefs.edit().putBoolean("external-bt-zj-socket-transport", value).apply()
+
+    enum class ProjectionProtocol {
+        ANDROID_AUTO,
+        CARPLAY;
+
+        companion object {
+            fun fromString(raw: String?): ProjectionProtocol =
+                entries.firstOrNull { it.name == raw } ?: ANDROID_AUTO
+        }
+    }
+
+    var lastConnectedProtocol: ProjectionProtocol
+        get() = ProjectionProtocol.fromString(prefs.getString("last-connected-projection-protocol", null))
+        set(value) = prefs.edit().putString("last-connected-projection-protocol", value.name).apply()
+
+    var enableCarPlay: Boolean
+        get() = prefs.getBoolean("enable-carplay", true)
+        set(value) = prefs.edit().putBoolean("enable-carplay", value).apply()
+
+    var carPlayWirelessEnabled: Boolean
+        get() = prefs.getBoolean("carplay-wireless-enabled", true)
+        set(value) = prefs.edit().putBoolean("carplay-wireless-enabled", value).apply()
+
+    var maintenanceOilIntervalKm: Int
+        get() = prefs.getInt("maintenance-oil-interval-km", 10000)
+        set(value) = prefs.edit().putInt("maintenance-oil-interval-km", value).apply()
+
+    var maintenanceOilLastKm: Float
+        get() = prefs.getFloat("maintenance-oil-last-km", -1f)
+        set(value) = prefs.edit().putFloat("maintenance-oil-last-km", value).apply()
+
+    var maintenanceTireIntervalKm: Int
+        get() = prefs.getInt("maintenance-tire-interval-km", 10000)
+        set(value) = prefs.edit().putInt("maintenance-tire-interval-km", value).apply()
+
+    var maintenanceTireLastKm: Float
+        get() = prefs.getFloat("maintenance-tire-last-km", -1f)
+        set(value) = prefs.edit().putFloat("maintenance-tire-last-km", value).apply()
 
 }
 

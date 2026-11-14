@@ -105,6 +105,22 @@
             app:exitAnim="@anim/slide_out_left"
             app:popEnterAnim="@anim/slide_in_left"
             app:popExitAnim="@anim/slide_out_right" />
+        <action
+            android:id="@+id/action_settingsFragment_to_vehicleTelemetryFragment"
+            app:destination="@id/vehicleTelemetryFragment"
+            app:enterAnim="@anim/slide_in_right"
+            app:exitAnim="@anim/slide_out_left"
+            app:popEnterAnim="@anim/slide_in_left"
+            app:popExitAnim="@anim/slide_out_right" />
+        <action
+            android:id="@+id/action_settingsFragment_to_vehicleSettingsFragment"
+            app:destination="@id/vehicleSettingsFragment"
+            app:enterAnim="@anim/slide_in_right"
+            app:exitAnim="@anim/slide_out_left"
+            app:popEnterAnim="@anim/slide_in_left"
+            app:popExitAnim="@anim/slide_out_right" />
+            app:popEnterAnim="@anim/slide_in_left"
+            app:popExitAnim="@anim/slide_out_right" />
 
         <action
             android:id="@+id/action_settingsFragment_to_loadingScreenFragment"
@@ -261,6 +277,16 @@
         android:id="@+id/vehicleInfoFragment"
         android:name="com.andrerinas.openheadunit.main.VehicleInfoFragment"
         android:label="@string/vehicle_info_settings" />
+
+    <fragment
+        android:id="@+id/vehicleTelemetryFragment"
+        android:name="com.andrerinas.openheadunit.main.VehicleTelemetryFragment"
+        android:label="@string/vehicle_telemetry_title" />
+
+    <fragment
+        android:id="@+id/vehicleSettingsFragment"
+        android:name="com.andrerinas.openheadunit.main.VehicleSettingsFragment"
+        android:label="@string/dfm_settings_title" />
 
     <fragment
         android:id="@+id/loadingScreenFragment"

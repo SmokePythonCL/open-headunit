@@ -568,15 +568,44 @@ class HomeFragment : Fragment() {
     private fun renderHomeInfo() {
         val ctx = context ?: return
         val root = view ?: return
+        val appSettings = App.provide(ctx).settings
+        val countdownVisible = decision?.status == HomePrimaryPolicy.Status.RECONNECTING
         HomeUiHelper.applyInfoBlock(
             rootView = root,
-            settings = App.provide(ctx).settings,
+            settings = appSettings,
             palette = homePalette(ctx),
             clock = clockText(),
             date = dateText(),
             speed = HomeUiHelper.speedText(gpsSpeedKmh),
-            countdownVisible = decision?.status == HomePrimaryPolicy.Status.RECONNECTING
+            countdownVisible = countdownVisible
         )
+        renderHomeVehicleTelemetry(root, appSettings, countdownVisible)
+    }
+
+    private fun renderHomeVehicleTelemetry(root: View, appSettings: Settings, countdownVisible: Boolean) {
+        val telemetryView = root.findViewById<TextView>(R.id.home_vehicle_telemetry_line) ?: return
+        if (!appSettings.enableVehicleFeatures || countdownVisible) {
+            telemetryView.visibility = View.GONE
+            return
+        }
+        val car = com.andrerinas.openheadunit.utils.TopwayCarState.telemetryState
+        val doors = com.andrerinas.openheadunit.utils.TopwayCarState.doorState
+        val parts = mutableListOf<String>()
+        car.batteryVoltage?.let { if (it > 0f) parts.add("%.1fV".format(it)) }
+        car.coolantTempC?.let { parts.add("${it}°C") }
+        car.exteriorTempC?.let { parts.add("Ext ${it}°C") }
+        if (doors.anyOpen) parts.add("Door Open")
+        if (appSettings.enableCarPlay) {
+            val proto = if (appSettings.lastConnectedProtocol == Settings.ProjectionProtocol.CARPLAY) "CarPlay" else "AA"
+            parts.add("Last: $proto")
+        }
+        if (parts.isEmpty()) {
+            telemetryView.visibility = View.GONE
+        } else {
+            telemetryView.text = parts.joinToString(" · ")
+            telemetryView.visibility = View.VISIBLE
+            root.findViewById<View>(R.id.home_info)?.visibility = View.VISIBLE
+        }
     }
 
     // The format follows the unit's locale and its 12/24 hour setting, which is what the driver
@@ -593,7 +622,7 @@ class HomeFragment : Fragment() {
         homeInfoTicker = null
         stopSpeedUpdates()
         gpsSpeedKmh = null
-        if (!appSettings.showHomeClock && !appSettings.showHomeSpeed) return
+        if (!appSettings.showHomeClock && !appSettings.showHomeSpeed && !appSettings.enableVehicleFeatures) return
         if (appSettings.showHomeSpeed) {
             // Whatever the unit already knows, so the readout is not blank while the chip locks.
             gpsSpeedKmh = LocationHolder.currentGpsFix(requireContext(), SPEED_MAX_AGE_MS)
@@ -1783,12 +1812,44 @@ class HomeFragment : Fragment() {
         settingsTile.setOnClickListener {
             startActivity(Intent(requireContext(), SettingsActivity::class.java))
         }
+        view?.findViewById<View>(R.id.wireless_diag_pill)?.setOnClickListener {
+            showWirelessDiagnosticsDialog()
+        }
         primaryAction?.setOnClickListener { onPrimaryActionClicked() }
         primaryCancel?.setOnClickListener { onPrimaryCancelClicked() }
         favoriteSlots.forEachIndexed { slot, slotView ->
             slotView.setOnClickListener { onFavoriteClicked(slot) }
             slotView.setOnLongClickListener { showFavoriteMenu(slot, it) }
         }
+    }
+
+    private fun showWirelessDiagnosticsDialog() {
+        val ctx = context ?: return
+        val appSettings = App.provide(ctx).settings
+        val wifiMgr = ctx.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+        val wifiEnabled = wifiMgr?.isWifiEnabled == true
+        val hasP2p = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
+        val btAdapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+        val btEnabled = btAdapter?.isEnabled == true
+        val board = android.os.Build.BOARD + " / " + android.os.Build.HARDWARE
+
+        val msg = buildString {
+            appendLine("Hardware: $board")
+            appendLine("Wi-Fi Radio: ${if (wifiEnabled) "Enabled" else "Disabled"}")
+            appendLine("Wi-Fi Direct (P2P): ${if (hasP2p) "Feature declared (Allwinner XRadio may report P2pNotSupportedState; Hotspot/Client STA recommended)" else "Not supported (use Hotspot / Client STA)"}")
+            appendLine("Bluetooth: ${if (btEnabled) "Enabled (${btAdapter?.name ?: "HU"})" else "Disabled"}")
+            appendLine("AA Wi-Fi Mode: ${appSettings.wifiConnectionMode}")
+            appendLine("CarPlay Software Receiver: ${if (appSettings.enableCarPlay) (if (appSettings.carPlayWirelessEnabled) "USB + Wireless" else "USB only") else "Disabled"}")
+            appendLine("Last Connected Protocol: ${appSettings.lastConnectedProtocol}")
+        }
+        MaterialAlertDialogBuilder(ctx, R.style.DarkAlertDialog)
+            .setTitle(R.string.wireless_diag_title)
+            .setMessage(msg.trim())
+            .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.settings) { _, _ ->
+                startActivity(Intent(ctx, SettingsActivity::class.java))
+            }
+            .show()
     }
 
     private fun onPrimaryActionClicked() {

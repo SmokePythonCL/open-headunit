@@ -262,6 +262,18 @@
             android:textSize="@dimen/home_info_date"
             android:visibility="gone" />
 
+        <TextView
+            android:id="@+id/home_vehicle_telemetry_line"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@android:color/white"
+            android:textSize="12sp"
+            android:alpha="0.85"
+            android:visibility="gone" />
+
     </LinearLayout>
 
 </FrameLayout>

@@ -159,6 +159,8 @@ class SettingsFragment : Fragment() {
         "darkModeSettings",
         // Automation
         "autoStartSettings", "autoConnectSettings", "enableCarLauncher", "enableVehicleFeatures", "showVehicleOsd",
+        // Vehicle & CarPlay
+        "enableCarPlay", "carPlayWirelessEnabled", "vehicleTelemetry", "vehicleSettings", "galaSpeedVolume",
         // Navigation
         "gpsNavigation", "sendVehicleTelemetry",
         // Graphic
@@ -287,6 +289,12 @@ class SettingsFragment : Fragment() {
     private var pendingHideBatteryLevel by pending::hideBatteryLevel
     private var pendingHidePhoneSignal by pending::hidePhoneSignal
     private var pendingHideClock by pending::hideClock
+    private var pendingEnableVehicleFeatures by pending::enableVehicleFeatures
+    private var pendingShowVehicleOsd by pending::showVehicleOsd
+    private var pendingSendVehicleTelemetry by pending::sendVehicleTelemetry
+    private var pendingGalaSpeedVolume by pending::galaSpeedVolume
+    private var pendingEnableCarPlay by pending::enableCarPlay
+    private var pendingCarPlayWirelessEnabled by pending::carPlayWirelessEnabled
 
     private var requiresRestart = false
     private var requiresServiceRestart = false
@@ -747,6 +755,12 @@ class SettingsFragment : Fragment() {
         pendingHidePhoneSignal?.let { if (it != settings.hidePhoneSignal) settings.hidePhoneSignal = it }
         pendingHideBatteryLevel?.let { if (it != settings.hideBatteryLevel) settings.hideBatteryLevel = it }
         pendingHideClock?.let { if (it != settings.hideClock) settings.hideClock = it }
+        pendingEnableVehicleFeatures?.let { if (it != settings.enableVehicleFeatures) settings.enableVehicleFeatures = it }
+        pendingShowVehicleOsd?.let { if (it != settings.showVehicleOsd) settings.showVehicleOsd = it }
+        pendingSendVehicleTelemetry?.let { if (it != settings.sendVehicleTelemetry) settings.sendVehicleTelemetry = it }
+        pendingGalaSpeedVolume?.let { if (it != settings.galaSpeedVolume) settings.galaSpeedVolume = it }
+        pendingEnableCarPlay?.let { if (it != settings.enableCarPlay) settings.enableCarPlay = it }
+        pendingCarPlayWirelessEnabled?.let { if (it != settings.carPlayWirelessEnabled) settings.carPlayWirelessEnabled = it }
 
         settings.commit()
         AppLog.init(settings, requireContext().applicationContext)
@@ -2511,6 +2525,123 @@ class SettingsFragment : Fragment() {
             searchKeywords = "head unit model Adayo Haval reverse gear MCU",
             onClick = {
                 findNavController().navigate(R.id.action_settingsFragment_to_deviceSpecificSettingsFragment)
+            }
+        ))
+
+        // --- Vehicle & Apple CarPlay ---
+        items.add(SettingItem.CategoryHeader("vehicleCarPlay", R.string.category_vehicle_carplay))
+
+        val carPlayEnabled = pendingEnableCarPlay ?: settings.enableCarPlay
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "enableCarPlay",
+            nameResId = R.string.carplay_enable_title,
+            descriptionResId = R.string.carplay_enable_desc,
+            isChecked = carPlayEnabled,
+            searchKeywords = "apple carplay iphone usb wireless software receiver",
+            onCheckedChanged = { isChecked ->
+                pendingEnableCarPlay = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        if (carPlayEnabled) {
+            items.add(SettingItem.ToggleSettingEntry(
+                stableId = "carPlayWirelessEnabled",
+                nameResId = R.string.carplay_wireless_title,
+                descriptionResId = R.string.carplay_wireless_desc,
+                isChecked = pendingCarPlayWirelessEnabled ?: settings.carPlayWirelessEnabled,
+                searchKeywords = "carplay wireless bluetooth wifi hotspot bonjour",
+                onCheckedChanged = { isChecked ->
+                    pendingCarPlayWirelessEnabled = isChecked
+                    checkChanges()
+                }
+            ))
+        }
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "vehicleTelemetry",
+            nameResId = R.string.vehicle_telemetry_title,
+            value = getString(R.string.vehicle_telemetry_desc),
+            searchKeywords = "telemetry speed rpm battery vin faults canbus sniffer trips csv",
+            onClick = {
+                try {
+                    findNavController().navigate(R.id.action_settingsFragment_to_vehicleTelemetryFragment)
+                } catch (_: Exception) { }
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
+            stableId = "vehicleSettings",
+            nameResId = R.string.vehicle_settings_title,
+            value = getString(R.string.vehicle_settings_desc),
+            searchKeywords = "follow me home lights locks maintenance ecu bcm climate",
+            onClick = {
+                try {
+                    findNavController().navigate(R.id.action_settingsFragment_to_vehicleSettingsFragment)
+                } catch (_: Exception) { }
+            }
+        ))
+
+        val vehicleFeaturesEnabled = pendingEnableVehicleFeatures ?: settings.enableVehicleFeatures
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "enableVehicleFeatures",
+            nameResId = R.string.enable_vehicle_features,
+            descriptionResId = R.string.enable_vehicle_features_description,
+            isChecked = vehicleFeaturesEnabled,
+            searchKeywords = "canbus mcu topway doors climate osd",
+            onCheckedChanged = { isChecked ->
+                pendingEnableVehicleFeatures = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
+        if (vehicleFeaturesEnabled) {
+            items.add(SettingItem.ToggleSettingEntry(
+                stableId = "showVehicleOsd",
+                nameResId = R.string.show_vehicle_osd,
+                descriptionResId = R.string.show_vehicle_osd_description,
+                isChecked = pendingShowVehicleOsd ?: settings.showVehicleOsd,
+                searchKeywords = "osd doors climate overlay",
+                onCheckedChanged = { isChecked ->
+                    pendingShowVehicleOsd = isChecked
+                    checkChanges()
+                }
+            ))
+
+            items.add(SettingItem.ToggleSettingEntry(
+                stableId = "sendVehicleTelemetry",
+                nameResId = R.string.send_vehicle_telemetry,
+                descriptionResId = R.string.send_vehicle_telemetry_description,
+                isChecked = pendingSendVehicleTelemetry ?: settings.sendVehicleTelemetry,
+                searchKeywords = "telemetry speed rpm fuel sensor android auto",
+                onCheckedChanged = { isChecked ->
+                    pendingSendVehicleTelemetry = isChecked
+                    checkChanges()
+                }
+            ))
+        }
+
+        val galaLevel = (pendingGalaSpeedVolume ?: settings.galaSpeedVolume).coerceIn(0, 3)
+        val galaLabel = when (galaLevel) {
+            1 -> getString(R.string.gala_speed_volume_low)
+            2 -> getString(R.string.gala_speed_volume_med)
+            3 -> getString(R.string.gala_speed_volume_high)
+            else -> getString(R.string.gala_speed_volume_off)
+        }
+        items.add(SettingItem.SliderSettingEntry(
+            stableId = "galaSpeedVolume",
+            nameResId = R.string.gala_speed_volume_title,
+            value = galaLabel,
+            sliderValue = galaLevel.toFloat(),
+            valueFrom = 0f,
+            valueTo = 3f,
+            stepSize = 1f,
+            onValueChanged = { newVal ->
+                pendingGalaSpeedVolume = newVal.toInt().coerceIn(0, 3)
+                checkChanges()
+                updateSettingsList()
             }
         ))
 

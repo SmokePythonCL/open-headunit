@@ -731,6 +731,9 @@ class AapService : Service() {
     private val topwayCarStateListener = object : TopwayCarState.Listener {
         override fun onTelemetryChanged(telemetry: TopwayCarState.VehicleTelemetryState) {
             sendTopwayTelemetryIfNeeded(telemetry, force = false)
+            if (App.provide(this@AapService).settings.enableVehicleFeatures) {
+                com.andrerinas.openheadunit.utils.TripLogger.onTelemetrySample(telemetry)
+            }
         }
 
         override fun onAccChanged(accOn: Boolean) {
@@ -740,6 +743,8 @@ class AapService : Service() {
                     TopwayCarState.queryCurrentState()
                 }
                 onTopwayFastWake("Topway ACC_ON")
+            } else {
+                com.andrerinas.openheadunit.utils.TripLogger.finishAndSaveTrip(this@AapService)
             }
         }
     }
@@ -1699,6 +1704,12 @@ class AapService : Service() {
 
     private fun onConnected() {
         usbLauncherManager.setSwitchingToProjection(false)
+        App.provide(this).settings.let { s ->
+            if (s.lastConnectedProtocol != Settings.ProjectionProtocol.ANDROID_AUTO) {
+                s.lastConnectedProtocol = Settings.ProjectionProtocol.ANDROID_AUTO
+                s.commit()
+            }
+        }
         updateNotification()
         // apply_hfp: projection TCP is up — ESP32 relay must release HFP and stop wake retries.
         // Only when AA came up over the board (not USB / Headunit Server with a saved board).
@@ -3711,6 +3722,7 @@ class AapService : Service() {
         try { unregisterReceiver(wakeDetectReceiver) } catch (_: Exception) {}
         sleepReplayJob?.cancel()
         topwayWakeFollowUpJob?.cancel()
+        com.andrerinas.openheadunit.utils.TripLogger.finishAndSaveTrip(this)
         TopwayCarState.unregisterListener(topwayCarStateListener)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
             try { unregisterReceiver(legacyWifiJoinReceiver) } catch (_: Exception) {}

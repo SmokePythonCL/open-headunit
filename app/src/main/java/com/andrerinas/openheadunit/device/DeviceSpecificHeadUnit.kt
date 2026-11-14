@@ -63,6 +63,22 @@ object DeviceProfiles {
                 scope = DeviceHackScope.PROJECTION_SESSION,
                 create = { video -> AdayoReverseCameraHack(video) }
             ))
+        ),
+        DeviceProfile(
+            "topway_dfm",
+            R.string.device_specific_model_topway_dfm,
+            listOf(DeviceHackDefinition(
+                id = TopwayReverseCameraHack.ID,
+                titleResId = R.string.device_specific_pause_projection_reverse,
+                descriptionResId = R.string.device_specific_pause_projection_reverse_summary,
+                helpResId = R.string.device_specific_pause_projection_reverse_help,
+                preferenceKey = "device-specific-topway-pause-reverse",
+                checkingResId = R.string.device_specific_mcu_checking,
+                unavailableResId = R.string.device_specific_topway_unavailable,
+                isAvailable = { com.andrerinas.openheadunit.utils.TopwayCarState.isSupported },
+                scope = DeviceHackScope.PROJECTION_SESSION,
+                create = { video -> TopwayReverseCameraHack(video) }
+            ))
         )
     )
 

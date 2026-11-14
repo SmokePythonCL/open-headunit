@@ -46,6 +46,14 @@ object TopwayCarState {
     /** Raise (`02:Raise / FF:Dongfeng`) vehicle body & lighting telemetry frame ID (`0x7D`). */
     const val CAN_CMD_DFM_VEHICLE_INFO = 0x7D
 
+    /** Raise (`02:Raise / FF:Dongfeng`) vehicle fault/failure diagnostic frame ID (`0x41`). */
+    const val CAN_CMD_DFM_FAULT = 0x41
+
+    /** Raise (`02:Raise / FF:Dongfeng`) BCM configuration readback frames (`0x27`, `0x29`, `0x40`). */
+    const val CAN_CMD_DFM_CONFIG_27 = 0x27
+    const val CAN_CMD_DFM_CONFIG_29 = 0x29
+    const val CAN_CMD_DFM_CONFIG_40 = 0x40
+
     /** Raise CANbox query command ID (`0x90`). */
     const val CAN_CMD_QUERY = 0x90
 
@@ -66,8 +74,72 @@ object TopwayCarState {
     const val ACTION_ACC_ON = "xy.android.acc.on"
     const val ACTION_ACC_OFF = "xy.android.acc.off"
 
+    data class ExteriorLightsState(
+        val widthLights: Boolean = false,
+        val lowBeam: Boolean = false,
+        val highBeam: Boolean = false,
+        val leftTurnSignal: Boolean = false,
+        val rightTurnSignal: Boolean = false,
+        val frontFog: Boolean = false,
+        val rearFog: Boolean = false,
+        val wiperLevel: Int = 0,
+    )
+
+    data class DoorLocksState(
+        val frontLeftLocked: Boolean? = null,
+        val frontRightLocked: Boolean? = null,
+        val rearLeftLocked: Boolean? = null,
+        val rearRightLocked: Boolean? = null,
+    )
+
+    data class WheelPulsesState(
+        val frontLeft: Int = 0,
+        val frontRight: Int = 0,
+        val rearLeft: Int = 0,
+        val rearRight: Int = 0,
+    )
+
+    data class VehicleFaultState(
+        val rawPayload: ByteArray = ByteArray(0),
+        val activeBitCount: Int = 0,
+        val updatedAtMs: Long = 0L,
+    ) {
+        val hasFaults: Boolean get() = activeBitCount > 0
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is VehicleFaultState) return false
+            return activeBitCount == other.activeBitCount &&
+                rawPayload.contentEquals(other.rawPayload)
+        }
+
+        override fun hashCode(): Int = 31 * rawPayload.contentHashCode() + activeBitCount
+    }
+
+    data class DfmVehicleConfig(
+        val speedLock: Boolean? = null,
+        val autoRelock: Boolean? = null,
+        val drivingLatch: Boolean? = null,
+        val remoteLockFeedback: Int? = null,
+        val remoteWindowClose: Boolean? = null,
+        val followMeHome: Int? = null,
+        val ceilingLightDelay: Int? = null,
+        val powerSavingTime: Int? = null,
+        val syncedFromEcu: Boolean = false,
+        val lastSyncMs: Long = 0L,
+    )
+
+    data class CanFrameRecord(
+        val timestampMs: Long,
+        val what: Int,
+        val arg1: Int,
+        val arg2: Int,
+        val payloadHex: String,
+    )
+
     data class VehicleTelemetryState(
         val speedKmh: Float? = null,
+        val avgSpeedKmh: Float? = null,
         val rpm: Int? = null,
         val handbrakeEngaged: Boolean? = null,
         val reverseGear: Boolean? = null,
@@ -84,6 +156,12 @@ object TopwayCarState {
         val passengerSeatBeltFastened: Boolean? = null,
         val tripAKm: Float? = null,
         val tripBKm: Float? = null,
+        val vin: String? = null,
+        val exteriorLights: ExteriorLightsState? = null,
+        val skylightOpen: Boolean? = null,
+        val doorLocks: DoorLocksState? = null,
+        val steeringAngleDeg: Int? = null,
+        val wheelPulses: WheelPulsesState? = null,
     ) {
         /** Speed in `m/s * 1000` (`speed_e3` in Android Auto `Sensors.SpeedData`). */
         val speedMetersPerSecE3: Int?
@@ -150,6 +228,9 @@ object TopwayCarState {
         fun onAccChanged(accOn: Boolean) {}
         fun onDoorsChanged(doors: DoorState) {}
         fun onClimateChanged(climate: ClimateState) {}
+        fun onFaultsChanged(faults: VehicleFaultState) {}
+        fun onDfmConfigChanged(config: DfmVehicleConfig) {}
+        fun onCanFrameSniffed(record: CanFrameRecord) {}
     }
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
@@ -209,6 +290,21 @@ object TopwayCarState {
     @Volatile
     var climateState: ClimateState? = null
         private set
+
+    @Volatile
+    var faultState: VehicleFaultState = VehicleFaultState()
+        private set
+
+    @Volatile
+    var dfmConfig: DfmVehicleConfig = DfmVehicleConfig()
+        private set
+
+    @Volatile
+    var snifferEnabled: Boolean = false
+        private set
+
+    private const val MAX_SNIFFER_FRAMES = 200
+    private val snifferBuffer = ArrayDeque<CanFrameRecord>(MAX_SNIFFER_FRAMES)
 
     val isSupported: Boolean by lazy {
         runCatching {
@@ -294,6 +390,61 @@ object TopwayCarState {
         if (arg1 != CAN_CMD_DFM_VEHICLE_INFO || payload == null || payload.size < 2) return null
         val sub = payload[0].toInt() and 0xFF
         return when (sub) {
+            0x00 -> {
+                if (payload.size < 18) return null
+                val vinChars = StringBuilder(17)
+                for (i in 1..17) {
+                    val c = payload[i].toInt() and 0xFF
+                    if (c in 0x20..0x7E) vinChars.append(c.toChar())
+                }
+                val vin = vinChars.toString().trim().takeIf { it.isNotEmpty() } ?: return null
+                previous.copy(vin = vin)
+            }
+            0x01 -> {
+                val b1 = payload[1].toInt() and 0xFF
+                val wiper = if (payload.size >= 3) (payload[2].toInt() and 0xFF) else 0
+                previous.copy(
+                    exteriorLights = ExteriorLightsState(
+                        widthLights = (b1 and 0x80) != 0,
+                        lowBeam = (b1 and 0x40) != 0,
+                        highBeam = (b1 and 0x20) != 0,
+                        leftTurnSignal = (b1 and 0x10) != 0,
+                        rightTurnSignal = (b1 and 0x08) != 0,
+                        frontFog = (b1 and 0x04) != 0,
+                        rearFog = (b1 and 0x02) != 0,
+                        wiperLevel = wiper,
+                    )
+                )
+            }
+            0x02 -> {
+                val b1 = payload[1].toInt() and 0xFF
+                val b2 = if (payload.size >= 3) (payload[2].toInt() and 0xFF) else null
+                val skylight = if (b2 != null) (b2 and 0x03) != 0 else ((b1 and 0x10) != 0)
+                val locks = if (payload.size >= 4) {
+                    val lockByte = payload[3].toInt() and 0xFF
+                    DoorLocksState(
+                        frontLeftLocked = (lockByte and 0x80) != 0,
+                        frontRightLocked = (lockByte and 0x40) != 0,
+                        rearLeftLocked = (lockByte and 0x20) != 0,
+                        rearRightLocked = (lockByte and 0x10) != 0,
+                    )
+                } else {
+                    previous.doorLocks
+                }
+                previous.copy(skylightOpen = skylight, doorLocks = locks)
+            }
+            0x03 -> {
+                if (payload.size < 3) return null
+                val rawInst = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
+                val inst = if (rawInst == 0xFFFF) previous.speedKmh else (rawInst / 100.0f).coerceIn(0f, 300f)
+                val avg = if (payload.size >= 5) {
+                    val rawAvg = ((payload[4].toInt() and 0xFF) shl 8) or (payload[3].toInt() and 0xFF)
+                    if (rawAvg == 0xFFFF) previous.avgSpeedKmh else (rawAvg / 100.0f).coerceIn(0f, 300f)
+                } else {
+                    previous.avgSpeedKmh
+                }
+                previous.copy(speedKmh = inst, avgSpeedKmh = avg)
+            }
             0x04 -> {
                 if (payload.size < 6) return null
                 val rawSpeed = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
@@ -395,6 +546,90 @@ object TopwayCarState {
                 val voltage = if (rawMv in 5000..20000) (rawMv / 1000.0f) else previous.batteryVoltage
                 previous.copy(batteryVoltage = voltage)
             }
+            0x0A, 0x0B -> {
+                if (payload.size < 3) return null
+                val rawAngle = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
+                val signedAngle = if (rawAngle > 32767) rawAngle - 65536 else rawAngle
+                previous.copy(steeringAngleDeg = signedAngle.coerceIn(-720, 720))
+            }
+            0x0C -> {
+                if (payload.size < 9) return null
+                val fl = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
+                val fr = ((payload[4].toInt() and 0xFF) shl 8) or (payload[3].toInt() and 0xFF)
+                val rl = ((payload[6].toInt() and 0xFF) shl 8) or (payload[5].toInt() and 0xFF)
+                val rr = ((payload[8].toInt() and 0xFF) shl 8) or (payload[7].toInt() and 0xFF)
+                previous.copy(wheelPulses = WheelPulsesState(fl, fr, rl, rr))
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Parses Raise Dongfeng failure / fault frame (`arg1 = 0x41`).
+     */
+    fun parseDfmFaults(arg1: Int, payload: ByteArray?, nowMs: Long = System.currentTimeMillis()): VehicleFaultState? {
+        if (arg1 != CAN_CMD_DFM_FAULT || payload == null || payload.isEmpty()) return null
+        var bits = 0
+        for (b in payload) {
+            bits += Integer.bitCount(b.toInt() and 0xFF)
+        }
+        return VehicleFaultState(
+            rawPayload = payload.copyOf(),
+            activeBitCount = bits,
+            updatedAtMs = nowMs,
+        )
+    }
+
+    /**
+     * Parses Raise Dongfeng BCM configuration readback frames (`0x27`, `0x29`, `0x40`)
+     * requested via `0x90`, matching `Lcom/tw/car/o;.handleMessage`.
+     */
+    fun parseDfmReadback(
+        arg1: Int,
+        payload: ByteArray?,
+        previous: DfmVehicleConfig = DfmVehicleConfig(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): DfmVehicleConfig? {
+        if (payload == null || payload.isEmpty()) return null
+        fun bit(byteIdx: Int, bitIdx: Int): Boolean? =
+            payload.getOrNull(byteIdx)?.let { ((it.toInt() and 0xFF) ushr bitIdx) and 0x01 == 1 }
+        fun bits(byteIdx: Int, startBit: Int, len: Int): Int? =
+            payload.getOrNull(byteIdx)?.let {
+                val mask = (1 shl len) - 1
+                ((it.toInt() and 0xFF) ushr startBit) and mask
+            }
+
+        return when (arg1) {
+            CAN_CMD_DFM_CONFIG_27 -> previous.copy(
+                syncedFromEcu = true,
+                lastSyncMs = nowMs,
+            )
+            CAN_CMD_DFM_CONFIG_29 -> {
+                val followMe = bits(6, 2, 3) ?: previous.followMeHome
+                val ceilingDelay = bits(4, 5, 3) ?: previous.ceilingLightDelay
+                val powerSave = bits(4, 0, 4) ?: previous.powerSavingTime
+                val speedLock = bit(0, 5) ?: previous.speedLock
+                val autoRelock = bit(0, 4) ?: previous.autoRelock
+                val drivingLatch = bit(0, 3) ?: previous.drivingLatch
+                val remoteWin = bit(1, 5) ?: previous.remoteWindowClose
+                val remoteFeed = bits(3, 0, 4)?.coerceIn(0, 1) ?: previous.remoteLockFeedback
+                previous.copy(
+                    speedLock = speedLock,
+                    autoRelock = autoRelock,
+                    drivingLatch = drivingLatch,
+                    remoteLockFeedback = remoteFeed,
+                    remoteWindowClose = remoteWin,
+                    followMeHome = followMe,
+                    ceilingLightDelay = ceilingDelay,
+                    powerSavingTime = powerSave,
+                    syncedFromEcu = true,
+                    lastSyncMs = nowMs,
+                )
+            }
+            CAN_CMD_DFM_CONFIG_40 -> previous.copy(
+                syncedFromEcu = true,
+                lastSyncMs = nowMs,
+            )
             else -> null
         }
     }
@@ -523,10 +758,10 @@ object TopwayCarState {
     }
 
     @Synchronized
-    fun registerListener(context: Context, listener: Listener) {
+    fun registerListener(context: Context?, listener: Listener) {
         listeners.add(listener)
         if (!isSupported) return
-        ensureStarted(context.applicationContext)
+        context?.let { ensureStarted(it.applicationContext) }
         if (headlightNight == null || brightness0To255 < 0) {
             queryCurrentState()
         }
@@ -633,6 +868,46 @@ object TopwayCarState {
         } catch (e: Exception) {
             AppLog.w("TopwayCarState: Failed to query initial /dev/tw state: ${e.message}")
         }
+    }
+
+    /**
+     * Queries Raise Dongfeng BCM configuration blocks (`0x27`, `0x29`, `0x40`) and faults (`0x41`)
+     * via CANbox `0x90`, matching `Dfjy17RZCActivity.onResume`.
+     */
+    @Synchronized
+    fun queryDfmConfig() {
+        val instance = twUtil ?: return
+        try {
+            val clazz = instance.javaClass
+            val write4 = clazz.getMethod(
+                "write",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Any::class.java,
+            )
+            for (cmd in intArrayOf(CAN_CMD_DFM_CONFIG_27, CAN_CMD_DFM_CONFIG_29, CAN_CMD_DFM_CONFIG_40, CAN_CMD_DFM_FAULT)) {
+                val queryPayload = byteArrayOf(cmd.toByte())
+                write4.invoke(instance, WHAT_CANBUS, CAN_CMD_QUERY, queryPayload.size, queryPayload)
+            }
+            AppLog.i("TopwayCarState: Queried DFM BCM config (0x27, 0x29, 0x40, 0x41)")
+        } catch (e: Exception) {
+            AppLog.w("TopwayCarState: Failed to query DFM BCM config: ${e.message}")
+        }
+    }
+
+    fun setSnifferEnabled(enabled: Boolean) {
+        synchronized(snifferBuffer) {
+            snifferEnabled = enabled
+            if (!enabled) snifferBuffer.clear()
+        }
+    }
+
+    fun getSniffedFrames(): List<CanFrameRecord> =
+        synchronized(snifferBuffer) { snifferBuffer.toList() }
+
+    fun clearSniffer() {
+        synchronized(snifferBuffer) { snifferBuffer.clear() }
     }
 
     /**
@@ -831,6 +1106,20 @@ object TopwayCarState {
             }
             WHAT_CANBUS -> {
                 val payload = obj as? ByteArray
+                if (snifferEnabled && payload != null) {
+                    val hex = payload.joinToString(" ") { "%02X".format(it) }
+                    val rec = CanFrameRecord(nowMs, what, arg1, arg2, hex)
+                    synchronized(snifferBuffer) {
+                        if (snifferBuffer.size >= MAX_SNIFFER_FRAMES) snifferBuffer.removeFirst()
+                        snifferBuffer.addLast(rec)
+                    }
+                    dispatchOnMain {
+                        for (listener in listeners) {
+                            listener.onCanFrameSniffed(rec)
+                        }
+                    }
+                }
+
                 val manualChanged = updateDfmLightStalkState(arg1, payload, nowMs)
                 val parsedNight = parseDfmCanbusHeadlightNight(arg1, payload)
                 if (parsedNight != null || manualChanged) {
@@ -859,6 +1148,16 @@ object TopwayCarState {
                 val parsedClimate = parseRaiseClimate(arg1, payload, telemetryState.exteriorTempC)
                 if (parsedClimate != null) {
                     updateClimate(parsedClimate)
+                }
+
+                val parsedFaults = parseDfmFaults(arg1, payload, nowMs)
+                if (parsedFaults != null) {
+                    updateFaults(parsedFaults)
+                }
+
+                val parsedConfig = parseDfmReadback(arg1, payload, dfmConfig, nowMs)
+                if (parsedConfig != null) {
+                    updateDfmConfig(parsedConfig)
                 }
             }
         }
@@ -1021,6 +1320,40 @@ object TopwayCarState {
         }
     }
 
+    private fun updateFaults(newFaults: VehicleFaultState) {
+        var changed = false
+        synchronized(this) {
+            if (newFaults != faultState) {
+                faultState = newFaults
+                changed = true
+            }
+        }
+        if (changed) {
+            dispatchOnMain {
+                for (listener in listeners) {
+                    listener.onFaultsChanged(newFaults)
+                }
+            }
+        }
+    }
+
+    private fun updateDfmConfig(newConfig: DfmVehicleConfig) {
+        var changed = false
+        synchronized(this) {
+            if (newConfig != dfmConfig) {
+                dfmConfig = newConfig
+                changed = true
+            }
+        }
+        if (changed) {
+            dispatchOnMain {
+                for (listener in listeners) {
+                    listener.onDfmConfigChanged(newConfig)
+                }
+            }
+        }
+    }
+
     internal fun resetForTests() {
         synchronized(this) {
             headlightNight = null
@@ -1034,7 +1367,11 @@ object TopwayCarState {
             telemetryState = VehicleTelemetryState()
             doorState = DoorState()
             climateState = null
+            faultState = VehicleFaultState()
+            dfmConfig = DfmVehicleConfig()
+            snifferEnabled = false
         }
+        synchronized(snifferBuffer) { snifferBuffer.clear() }
     }
 
     private fun updateState(

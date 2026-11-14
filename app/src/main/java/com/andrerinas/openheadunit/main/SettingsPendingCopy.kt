@@ -105,6 +105,12 @@ class SettingsPendingCopy {
     var hideBatteryLevel: Boolean? = null
     var hidePhoneSignal: Boolean? = null
     var hideClock: Boolean? = null
+    var enableVehicleFeatures: Boolean? = null
+    var showVehicleOsd: Boolean? = null
+    var sendVehicleTelemetry: Boolean? = null
+    var galaSpeedVolume: Int? = null
+    var enableCarPlay: Boolean? = null
+    var carPlayWirelessEnabled: Boolean? = null
 
     fun loadFrom(settings: Settings) {
         useGps = settings.useGpsForNavigation
@@ -197,6 +203,12 @@ class SettingsPendingCopy {
         hideBatteryLevel = settings.hideBatteryLevel
         hidePhoneSignal = settings.hidePhoneSignal
         hideClock = settings.hideClock
+        enableVehicleFeatures = settings.enableVehicleFeatures
+        showVehicleOsd = settings.showVehicleOsd
+        sendVehicleTelemetry = settings.sendVehicleTelemetry
+        galaSpeedVolume = settings.galaSpeedVolume
+        enableCarPlay = settings.enableCarPlay
+        carPlayWirelessEnabled = settings.carPlayWirelessEnabled
     }
 
     fun differsFrom(settings: Settings): Boolean =
@@ -289,5 +301,11 @@ class SettingsPendingCopy {
         systemVolumeOffset != settings.systemVolumeOffset ||
         hideBatteryLevel != settings.hideBatteryLevel ||
         hidePhoneSignal != settings.hidePhoneSignal ||
-        hideClock != settings.hideClock
+        hideClock != settings.hideClock ||
+        enableVehicleFeatures != settings.enableVehicleFeatures ||
+        showVehicleOsd != settings.showVehicleOsd ||
+        sendVehicleTelemetry != settings.sendVehicleTelemetry ||
+        galaSpeedVolume != settings.galaSpeedVolume ||
+        enableCarPlay != settings.enableCarPlay ||
+        carPlayWirelessEnabled != settings.carPlayWirelessEnabled
 }
