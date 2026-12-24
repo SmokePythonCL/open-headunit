@@ -30,7 +30,7 @@ class AudioDecoder {
         val onSessionClosed: () -> Unit = {}
     )
     class PlaybackSession internal constructor(internal val callbacks: PlaybackCallbacks) {
-        internal var closed = false // Accessed only under the decoder lock.
+        @Volatile internal var closed = false // Mutated under the lock; telemetry only observes it.
     }
     @Volatile private var activeSession = PlaybackSession(PlaybackCallbacks())
     internal var playbackCallbacks: PlaybackCallbacks
@@ -54,6 +54,11 @@ class AudioDecoder {
         val track = audioTracks[channel] ?: return true
         return track.playbackOwner !== owner || track.isQuiescent(nowMs)
     }
+    /** True when a drain poll can release [owner]: its input closed, or it lost the channel. */
+    internal fun mayDrain(channel: Int, owner: Any): Boolean {
+        val track = audioTracks[channel] ?: return true
+        return track.playbackOwner !== owner || track.isInputClosed
+    }
     @Synchronized fun getTrack(channel: Int, session: PlaybackSession = activeSession): AudioTrackWrapper? {
         if (!accepts(session)) return null
         val track = audioTracks[channel] ?: return null
@@ -66,9 +71,19 @@ class AudioDecoder {
     fun sinkCodecFor(channel: Int, session: PlaybackSession = activeSession): AudioSinkCodec? =
         synchronized(this) { if (accepts(session)) audioTracks[channel]?.builtCodec() else null }
 
-    fun decode(channel: Int, buffer: ByteArray, offset: Int, size: Int, session: PlaybackSession = activeSession) {
+    /** Sampling must not block the transport writer on codec construction or worker joins. */
+    internal fun galPlaybackSample(channel: Int, session: PlaybackSession):
+        com.andrerinas.openheadunit.aap.GalPlaybackSample? {
+        if (!accepts(session)) return null
+        val track = audioTracks[channel] ?: return null
+        val sample = track.galPlaybackSample()
+        return sample.takeIf { accepts(session) && audioTracks[channel] === track }
+    }
+
+    fun decode(channel: Int, buffer: ByteArray, offset: Int, size: Int, session: PlaybackSession = activeSession,
+               sourceTimeUs: Long = Long.MIN_VALUE) {
         val audioTrack = synchronized(this) { if (accepts(session)) audioTracks[channel] else null }
-        audioTrack?.write(buffer, offset, size)
+        audioTrack?.write(buffer, offset, size, sourceTimeUs)
     }
 
     fun configure(channel: Int, buffer: ByteArray, offset: Int, size: Int, session: PlaybackSession = activeSession) {
@@ -83,6 +98,19 @@ class AudioDecoder {
         audioTracks.values.forEach { it.stopPlayback() }
         audioTracks.clear()
         releaseMixer()
+    }
+
+    @Synchronized internal fun liveOutputCount(session: PlaybackSession): Int =
+        if (accepts(session)) audioTracks.values.count { it.isOutputOwnerAlive() } else 0
+
+    /** Static focus shares one mixer across channels: ask each mixer once, or it plays and logs twice. */
+    internal fun requestMediaKeyReclaim(session: PlaybackSession): Int {
+        val mixers = synchronized(this) {
+            if (accepts(session)) audioTracks.values.filter { it.isOutputOwnerAlive() }.map { it.mixer }.distinct()
+            else emptyList()
+        }
+        mixers.forEach { it.requestMediaKeyReclaim() }
+        return mixers.size
     }
 
     /** Park a channel the phone stopped, keeping its track. See [AudioTrackWrapper.pauseForIdle]. */
@@ -100,7 +128,7 @@ class AudioDecoder {
     /** Park all channels (e.g. on device sleep/screen-off) so AudioTrack does not block in ALSA. */
     fun pauseAll(session: PlaybackSession = activeSession) {
         val tracks = synchronized(this) { if (accepts(session)) audioTracks.values.toList() else emptyList() }
-        tracks.forEach { it.pauseForIdle() }
+        tracks.forEach { it.pauseForIdle(retainPresentation = true) }
     }
 
     @Synchronized fun stop(chan: Int, session: PlaybackSession = activeSession) {
@@ -122,6 +150,8 @@ class AudioDecoder {
      * so a shared static-focus output does not inherit the first sink's network reserve.
      * [session] also fences replacement connections: an old setup must not rebuild
      * or register a sink in a newer connection's mixer.
+     * [carUsage] labels the output with a car audio usage instead of [stream] (see
+     * [AudioRoutingPolicy]); null, the default, plays on [stream] as before.
      */
     @Synchronized fun start(
         channel: Int,
@@ -138,7 +168,8 @@ class AudioDecoder {
         preferAAudio: Boolean = false,
         isAdts: Boolean = false,
         session: PlaybackSession = activeSession,
-        matchingMode: AudioTimeCorrectionMode = AudioTimeCorrectionMode.OHU
+        matchingMode: AudioTimeCorrectionMode = AudioTimeCorrectionMode.OHU,
+        carUsage: AudioRoutingPolicy.CarUsage? = null
     ) {
         if (!accepts(session)) return
         // This decoder is reused across connections. Retiring owners must keep their session's
@@ -165,7 +196,7 @@ class AudioDecoder {
                 mixer = AudioMixer(stream, attachHwDspEqualizer, preferAAudio = preferAAudio,
                     keepOutputActive = true, duckMediaForSpeech = true, canRender = callbacks.canRender,
                     onSpeechActiveChanged = duckingCallback,
-                    matchingMode = matchingMode)
+                    matchingMode = matchingMode, carUsage = carUsage)
                     .also { it.start() }
                 createdSharedMixer = true
                 AppLog.i("AudioDecoder: Created shared AudioMixer on channel $channel")
@@ -175,7 +206,8 @@ class AudioDecoder {
                 AudioMixer(stream, attachHwDspEqualizer, audioLatencyMultiplier, preferAAudio,
                     canRender = callbacks.canRender,
                     onRecoveryActivity = { callbacks.activity(channel, owner) },
-                    onSpeechActiveChanged = duckingCallback, matchingMode = matchingMode).also { it.start() }
+                    onSpeechActiveChanged = duckingCallback, matchingMode = matchingMode,
+                    carUsage = carUsage).also { it.start() }
             }
             val track = AudioTrackWrapper(
                 sampleRateInHz = sampleRate,

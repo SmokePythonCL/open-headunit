@@ -40,6 +40,7 @@ class NightModeManager(
     private var isObserverRegistered = false
     private var isCarSignalObserverRegistered = false
     private var isSystemCallbacksRegistered = false
+    private var themeSignalUri: android.net.Uri? = null
     
     private val handler = Handler(Looper.getMainLooper())
 
@@ -65,6 +66,13 @@ class NightModeManager(
     // Car ILL+ is a binary signal already debounced by the car hardware, so emit
     // immediately instead of going through the 2s sensor-noise debounce.
     private val carSignalObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            update(debounce = false)
+        }
+    }
+
+    // The unit's own theme key flips once per switch: emit immediately.
+    private val themeSignalObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) {
             update(debounce = false)
         }
@@ -156,6 +164,10 @@ class NightModeManager(
             isSystemCallbacksRegistered = false
         }
         TopwayCarState.unregisterListener(topwayListener)
+        if (themeSignalUri != null) {
+            context.contentResolver.unregisterContentObserver(themeSignalObserver)
+            themeSignalUri = null
+        }
         handler.removeCallbacks(debounceRunnable)
     }
 
@@ -222,6 +234,25 @@ class NightModeManager(
             if (isCarSignalObserverRegistered) {
                 context.contentResolver.unregisterContentObserver(carSignalObserver)
                 isCarSignalObserverRegistered = false
+            }
+        }
+
+        // 5. System theme signal (the head unit's own theme key); follows the chosen profile
+        val wantedSignalUri = if (settings.nightMode == Settings.NightMode.SYSTEM_SIGNAL) {
+            try { settings.themeSignalProfile?.uri() } catch (_: Exception) { null }
+        } else null
+        if (themeSignalUri != wantedSignalUri) {
+            if (themeSignalUri != null) {
+                context.contentResolver.unregisterContentObserver(themeSignalObserver)
+                themeSignalUri = null
+            }
+            if (wantedSignalUri != null) {
+                try {
+                    context.contentResolver.registerContentObserver(wantedSignalUri, false, themeSignalObserver)
+                    themeSignalUri = wantedSignalUri
+                } catch (e: Exception) {
+                    AppLog.w("NightModeManager: cannot observe theme signal: ${e.message}")
+                }
             }
         }
 
@@ -324,6 +355,16 @@ class NightModeManager(
                         isNight = lastEmittedValue ?: false
                     }
                 }
+            }
+            Settings.NightMode.SYSTEM_SIGNAL -> {
+                val profile = settings.themeSignalProfile
+                val value = profile?.read(context.contentResolver)
+                // A value the profile does not know falls back to the wallpaper's dark-theme
+                // hint, then to what was last sent.
+                val resolved = profile?.resolve(value)
+                    ?: ThemeSignalProfile.wallpaperIsDark(context).takeIf { profile != null }
+                isNight = resolved ?: lastEmittedValue ?: false
+                AppLog.d("NightModeManager: SYSTEM_SIGNAL key=${profile?.key} value=$value resolved=$resolved isNight=$isNight")
             }
             Settings.NightMode.SYSTEM -> {
                 // Resources.getSystem() rather than the context's resources: the app theme's

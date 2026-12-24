@@ -697,6 +697,116 @@ public final class Control {
   }
 
   /**
+   * <pre>
+   * Which panel a video sink feeds. The first display must be MAIN; CLUSTER shows what the phone
+   * decides, AUXILIARY shows what the sink's initial_content_keycode asks for.
+   * </pre>
+   *
+   * Protobuf enum {@code com.andrerinas.openheadunit.aap.protocol.proto.DisplayType}
+   */
+  public enum DisplayType
+      implements com.google.protobuf.ProtocolMessageEnum {
+    /**
+     * <code>DISPLAY_TYPE_MAIN = 0;</code>
+     */
+    DISPLAY_TYPE_MAIN(0),
+    /**
+     * <code>DISPLAY_TYPE_CLUSTER = 1;</code>
+     */
+    DISPLAY_TYPE_CLUSTER(1),
+    /**
+     * <code>DISPLAY_TYPE_AUXILIARY = 2;</code>
+     */
+    DISPLAY_TYPE_AUXILIARY(2),
+    ;
+
+    /**
+     * <code>DISPLAY_TYPE_MAIN = 0;</code>
+     */
+    public static final int DISPLAY_TYPE_MAIN_VALUE = 0;
+    /**
+     * <code>DISPLAY_TYPE_CLUSTER = 1;</code>
+     */
+    public static final int DISPLAY_TYPE_CLUSTER_VALUE = 1;
+    /**
+     * <code>DISPLAY_TYPE_AUXILIARY = 2;</code>
+     */
+    public static final int DISPLAY_TYPE_AUXILIARY_VALUE = 2;
+
+
+    public final int getNumber() {
+      return value;
+    }
+
+    /**
+     * @param value The numeric wire value of the corresponding enum entry.
+     * @return The enum associated with the given numeric wire value.
+     * @deprecated Use {@link #forNumber(int)} instead.
+     */
+    @java.lang.Deprecated
+    public static DisplayType valueOf(int value) {
+      return forNumber(value);
+    }
+
+    /**
+     * @param value The numeric wire value of the corresponding enum entry.
+     * @return The enum associated with the given numeric wire value.
+     */
+    public static DisplayType forNumber(int value) {
+      switch (value) {
+        case 0: return DISPLAY_TYPE_MAIN;
+        case 1: return DISPLAY_TYPE_CLUSTER;
+        case 2: return DISPLAY_TYPE_AUXILIARY;
+        default: return null;
+      }
+    }
+
+    public static com.google.protobuf.Internal.EnumLiteMap<DisplayType>
+        internalGetValueMap() {
+      return internalValueMap;
+    }
+    private static final com.google.protobuf.Internal.EnumLiteMap<
+        DisplayType> internalValueMap =
+          new com.google.protobuf.Internal.EnumLiteMap<DisplayType>() {
+            public DisplayType findValueByNumber(int number) {
+              return DisplayType.forNumber(number);
+            }
+          };
+
+    public final com.google.protobuf.Descriptors.EnumValueDescriptor
+        getValueDescriptor() {
+      return getDescriptor().getValues().get(ordinal());
+    }
+    public final com.google.protobuf.Descriptors.EnumDescriptor
+        getDescriptorForType() {
+      return getDescriptor();
+    }
+    public static final com.google.protobuf.Descriptors.EnumDescriptor
+        getDescriptor() {
+      return com.andrerinas.openheadunit.aap.protocol.proto.Control.getDescriptor().getEnumTypes().get(4);
+    }
+
+    private static final DisplayType[] VALUES = values();
+
+    public static DisplayType valueOf(
+        com.google.protobuf.Descriptors.EnumValueDescriptor desc) {
+      if (desc.getType() != getDescriptor()) {
+        throw new java.lang.IllegalArgumentException(
+          "EnumValueDescriptor is not for this type.");
+      }
+      return VALUES[desc.getIndex()];
+    }
+
+    private final int value;
+
+    private DisplayType(int value) {
+      this.value = value;
+    }
+
+    // @@protoc_insertion_point(enum_scope:com.andrerinas.openheadunit.aap.protocol.proto.DisplayType)
+  }
+
+  /**
    * Protobuf enum {@code com.andrerinas.openheadunit.aap.protocol.proto.NavFocusType}
    */
   public enum NavFocusType
@@ -769,7 +879,7 @@ public final class Control {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return com.andrerinas.openheadunit.aap.protocol.proto.Control.getDescriptor().getEnumTypes().get(4);
+      return com.andrerinas.openheadunit.aap.protocol.proto.Control.getDescriptor().getEnumTypes().get(5);
     }
 
     private static final NavFocusType[] VALUES = values();
@@ -2537,6 +2647,59 @@ public final class Control {
        * @return The availableWhileInCall.
        */
       boolean getAvailableWhileInCall();
+
+      /**
+       * <pre>
+       * Video sinks only. One display per channel: the display ids on the focus and input
+       * messages are deprecated in favour of this.
+       * </pre>
+       *
+       * <code>optional uint32 display_id = 6;</code>
+       * @return Whether the displayId field is set.
+       */
+      boolean hasDisplayId();
+      /**
+       * <pre>
+       * Video sinks only. One display per channel: the display ids on the focus and input
+       * messages are deprecated in favour of this.
+       * </pre>
+       *
+       * <code>optional uint32 display_id = 6;</code>
+       * @return The displayId.
+       */
+      int getDisplayId();
+
+      /**
+       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.DisplayType display_type = 7;</code>
+       * @return Whether the displayType field is set.
+       */
+      boolean hasDisplayType();
+      /**
+       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.DisplayType display_type = 7;</code>
+       * @return The displayType.
+       */
+      com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType getDisplayType();
+
+      /**
+       * <pre>
+       * AUXILIARY sinks only, and only KEYCODE_NAVIGATION (65538) or KEYCODE_TURN_CARD (65544).
+       * An int rather than the keycode enum, which is varint either way on the wire.
+       * </pre>
+       *
+       * <code>optional int32 initial_content_keycode = 8;</code>
+       * @return Whether the initialContentKeycode field is set.
+       */
+      boolean hasInitialContentKeycode();
+      /**
+       * <pre>
+       * AUXILIARY sinks only, and only KEYCODE_NAVIGATION (65538) or KEYCODE_TURN_CARD (65544).
+       * An int rather than the keycode enum, which is varint either way on the wire.
+       * </pre>
+       *
+       * <code>optional int32 initial_content_keycode = 8;</code>
+       * @return The initialContentKeycode.
+       */
+      int getInitialContentKeycode();
     }
     /**
      * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.Service.MediaSinkService}
@@ -2555,6 +2718,7 @@ public final class Control {
         audioType_ = 0;
         audioConfigs_ = java.util.Collections.emptyList();
         videoConfigs_ = java.util.Collections.emptyList();
+        displayType_ = 0;
       }
 
       @java.lang.Override
@@ -2698,6 +2862,21 @@ public final class Control {
          * @return The videoCodecType.
          */
         com.andrerinas.openheadunit.aap.protocol.proto.Media.MediaCodecType getVideoCodecType();
+
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+         * @return Whether the uiConfig field is set.
+         */
+        boolean hasUiConfig();
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+         * @return The uiConfig.
+         */
+        com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig getUiConfig();
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+         */
+        com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfigOrBuilder getUiConfigOrBuilder();
       }
       /**
        * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.Service.MediaSinkService.VideoConfiguration}
@@ -3188,6 +3367,32 @@ public final class Control {
           return result == null ? com.andrerinas.openheadunit.aap.protocol.proto.Media.MediaCodecType.MEDIA_CODEC_AUDIO_PCM : result;
         }
 
+        public static final int UI_CONFIG_FIELD_NUMBER = 11;
+        private com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig uiConfig_;
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+         * @return Whether the uiConfig field is set.
+         */
+        @java.lang.Override
+        public boolean hasUiConfig() {
+          return ((bitField0_ & 0x00000400) != 0);
+        }
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+         * @return The uiConfig.
+         */
+        @java.lang.Override
+        public com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig getUiConfig() {
+          return uiConfig_ == null ? com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.getDefaultInstance() : uiConfig_;
+        }
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+         */
+        @java.lang.Override
+        public com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfigOrBuilder getUiConfigOrBuilder() {
+          return uiConfig_ == null ? com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.getDefaultInstance() : uiConfig_;
+        }
+
         private byte memoizedIsInitialized = -1;
         @java.lang.Override
         public final boolean isInitialized() {
@@ -3252,6 +3457,9 @@ public final class Control {
           if (((bitField0_ & 0x00000200) != 0)) {
             output.writeEnum(10, videoCodecType_);
           }
+          if (((bitField0_ & 0x00000400) != 0)) {
+            output.writeMessage(11, getUiConfig());
+          }
           getUnknownFields().writeTo(output);
         }
 
@@ -3300,6 +3508,10 @@ public final class Control {
           if (((bitField0_ & 0x00000200) != 0)) {
             size += com.google.protobuf.CodedOutputStream
               .computeEnumSize(10, videoCodecType_);
+          }
+          if (((bitField0_ & 0x00000400) != 0)) {
+            size += com.google.protobuf.CodedOutputStream
+              .computeMessageSize(11, getUiConfig());
           }
           size += getUnknownFields().getSerializedSize();
           memoizedSize = size;
@@ -3363,6 +3575,11 @@ public final class Control {
           if (hasVideoCodecType()) {
             if (videoCodecType_ != other.videoCodecType_) return false;
           }
+          if (hasUiConfig() != other.hasUiConfig()) return false;
+          if (hasUiConfig()) {
+            if (!getUiConfig()
+                .equals(other.getUiConfig())) return false;
+          }
           if (!getUnknownFields().equals(other.getUnknownFields())) return false;
           return true;
         }
@@ -3413,6 +3630,10 @@ public final class Control {
           if (hasVideoCodecType()) {
             hash = (37 * hash) + VIDEO_CODEC_TYPE_FIELD_NUMBER;
             hash = (53 * hash) + videoCodecType_;
+          }
+          if (hasUiConfig()) {
+            hash = (37 * hash) + UI_CONFIG_FIELD_NUMBER;
+            hash = (53 * hash) + getUiConfig().hashCode();
           }
           hash = (29 * hash) + getUnknownFields().hashCode();
           memoizedHashCode = hash;
@@ -3533,13 +3754,19 @@ public final class Control {
 
           // Construct using com.andrerinas.openheadunit.aap.protocol.proto.Control.Service.MediaSinkService.VideoConfiguration.newBuilder()
           private Builder() {
-
+            maybeForceBuilderInitialization();
           }
 
           private Builder(
               com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
             super(parent);
-
+            maybeForceBuilderInitialization();
+          }
+          private void maybeForceBuilderInitialization() {
+            if (com.google.protobuf.GeneratedMessageV3
+                    .alwaysUseFieldBuilders) {
+              getUiConfigFieldBuilder();
+            }
           }
           @java.lang.Override
           public Builder clear() {
@@ -3555,6 +3782,11 @@ public final class Control {
             pixelAspectRatioE4_ = 0;
             realDensity_ = 0;
             videoCodecType_ = 1;
+            uiConfig_ = null;
+            if (uiConfigBuilder_ != null) {
+              uiConfigBuilder_.dispose();
+              uiConfigBuilder_ = null;
+            }
             return this;
           }
 
@@ -3628,6 +3860,12 @@ public final class Control {
             if (((from_bitField0_ & 0x00000200) != 0)) {
               result.videoCodecType_ = videoCodecType_;
               to_bitField0_ |= 0x00000200;
+            }
+            if (((from_bitField0_ & 0x00000400) != 0)) {
+              result.uiConfig_ = uiConfigBuilder_ == null
+                  ? uiConfig_
+                  : uiConfigBuilder_.build();
+              to_bitField0_ |= 0x00000400;
             }
             result.bitField0_ |= to_bitField0_;
           }
@@ -3705,6 +3943,9 @@ public final class Control {
             }
             if (other.hasVideoCodecType()) {
               setVideoCodecType(other.getVideoCodecType());
+            }
+            if (other.hasUiConfig()) {
+              mergeUiConfig(other.getUiConfig());
             }
             this.mergeUnknownFields(other.getUnknownFields());
             onChanged();
@@ -3818,6 +4059,13 @@ public final class Control {
                     }
                     break;
                   } // case 80
+                  case 90: {
+                    input.readMessage(
+                        getUiConfigFieldBuilder().getBuilder(),
+                        extensionRegistry);
+                    bitField0_ |= 0x00000400;
+                    break;
+                  } // case 90
                   default: {
                     if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                       done = true; // was an endgroup tag
@@ -4256,6 +4504,127 @@ public final class Control {
             onChanged();
             return this;
           }
+
+          private com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig uiConfig_;
+          private com.google.protobuf.SingleFieldBuilderV3<
+              com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig, com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.Builder, com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfigOrBuilder> uiConfigBuilder_;
+          /**
+           * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+           * @return Whether the uiConfig field is set.
+           */
+          public boolean hasUiConfig() {
+            return ((bitField0_ & 0x00000400) != 0);
+          }
+          /**
+           * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+           * @return The uiConfig.
+           */
+          public com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig getUiConfig() {
+            if (uiConfigBuilder_ == null) {
+              return uiConfig_ == null ? com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.getDefaultInstance() : uiConfig_;
+            } else {
+              return uiConfigBuilder_.getMessage();
+            }
+          }
+          /**
+           * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+           */
+          public Builder setUiConfig(com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig value) {
+            if (uiConfigBuilder_ == null) {
+              if (value == null) {
+                throw new NullPointerException();
+              }
+              uiConfig_ = value;
+            } else {
+              uiConfigBuilder_.setMessage(value);
+            }
+            bitField0_ |= 0x00000400;
+            onChanged();
+            return this;
+          }
+          /**
+           * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+           */
+          public Builder setUiConfig(
+              com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.Builder builderForValue) {
+            if (uiConfigBuilder_ == null) {
+              uiConfig_ = builderForValue.build();
+            } else {
+              uiConfigBuilder_.setMessage(builderForValue.build());
+            }
+            bitField0_ |= 0x00000400;
+            onChanged();
+            return this;
+          }
+          /**
+           * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+           */
+          public Builder mergeUiConfig(com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig value) {
+            if (uiConfigBuilder_ == null) {
+              if (((bitField0_ & 0x00000400) != 0) &&
+                uiConfig_ != null &&
+                uiConfig_ != com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.getDefaultInstance()) {
+                getUiConfigBuilder().mergeFrom(value);
+              } else {
+                uiConfig_ = value;
+              }
+            } else {
+              uiConfigBuilder_.mergeFrom(value);
+            }
+            if (uiConfig_ != null) {
+              bitField0_ |= 0x00000400;
+              onChanged();
+            }
+            return this;
+          }
+          /**
+           * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+           */
+          public Builder clearUiConfig() {
+            bitField0_ = (bitField0_ & ~0x00000400);
+            uiConfig_ = null;
+            if (uiConfigBuilder_ != null) {
+              uiConfigBuilder_.dispose();
+              uiConfigBuilder_ = null;
+            }
+            onChanged();
+            return this;
+          }
+          /**
+           * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+           */
+          public com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.Builder getUiConfigBuilder() {
+            bitField0_ |= 0x00000400;
+            onChanged();
+            return getUiConfigFieldBuilder().getBuilder();
+          }
+          /**
+           * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+           */
+          public com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfigOrBuilder getUiConfigOrBuilder() {
+            if (uiConfigBuilder_ != null) {
+              return uiConfigBuilder_.getMessageOrBuilder();
+            } else {
+              return uiConfig_ == null ?
+                  com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.getDefaultInstance() : uiConfig_;
+            }
+          }
+          /**
+           * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.UiConfig ui_config = 11;</code>
+           */
+          private com.google.protobuf.SingleFieldBuilderV3<
+              com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig, com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.Builder, com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfigOrBuilder> 
+              getUiConfigFieldBuilder() {
+            if (uiConfigBuilder_ == null) {
+              uiConfigBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+                  com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig, com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfig.Builder, com.andrerinas.openheadunit.aap.protocol.proto.Media.UiConfigOrBuilder>(
+                      getUiConfig(),
+                      getParentForChildren(),
+                      isClean());
+              uiConfig_ = null;
+            }
+            return uiConfigBuilder_;
+          }
           @java.lang.Override
           public final Builder setUnknownFields(
               final com.google.protobuf.UnknownFieldSet unknownFields) {
@@ -4458,6 +4827,82 @@ public final class Control {
         return availableWhileInCall_;
       }
 
+      public static final int DISPLAY_ID_FIELD_NUMBER = 6;
+      private int displayId_ = 0;
+      /**
+       * <pre>
+       * Video sinks only. One display per channel: the display ids on the focus and input
+       * messages are deprecated in favour of this.
+       * </pre>
+       *
+       * <code>optional uint32 display_id = 6;</code>
+       * @return Whether the displayId field is set.
+       */
+      @java.lang.Override
+      public boolean hasDisplayId() {
+        return ((bitField0_ & 0x00000008) != 0);
+      }
+      /**
+       * <pre>
+       * Video sinks only. One display per channel: the display ids on the focus and input
+       * messages are deprecated in favour of this.
+       * </pre>
+       *
+       * <code>optional uint32 display_id = 6;</code>
+       * @return The displayId.
+       */
+      @java.lang.Override
+      public int getDisplayId() {
+        return displayId_;
+      }
+
+      public static final int DISPLAY_TYPE_FIELD_NUMBER = 7;
+      private int displayType_ = 0;
+      /**
+       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.DisplayType display_type = 7;</code>
+       * @return Whether the displayType field is set.
+       */
+      @java.lang.Override public boolean hasDisplayType() {
+        return ((bitField0_ & 0x00000010) != 0);
+      }
+      /**
+       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.DisplayType display_type = 7;</code>
+       * @return The displayType.
+       */
+      @java.lang.Override public com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType getDisplayType() {
+        com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType result = com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType.forNumber(displayType_);
+        return result == null ? com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType.DISPLAY_TYPE_MAIN : result;
+      }
+
+      public static final int INITIAL_CONTENT_KEYCODE_FIELD_NUMBER = 8;
+      private int initialContentKeycode_ = 0;
+      /**
+       * <pre>
+       * AUXILIARY sinks only, and only KEYCODE_NAVIGATION (65538) or KEYCODE_TURN_CARD (65544).
+       * An int rather than the keycode enum, which is varint either way on the wire.
+       * </pre>
+       *
+       * <code>optional int32 initial_content_keycode = 8;</code>
+       * @return Whether the initialContentKeycode field is set.
+       */
+      @java.lang.Override
+      public boolean hasInitialContentKeycode() {
+        return ((bitField0_ & 0x00000020) != 0);
+      }
+      /**
+       * <pre>
+       * AUXILIARY sinks only, and only KEYCODE_NAVIGATION (65538) or KEYCODE_TURN_CARD (65544).
+       * An int rather than the keycode enum, which is varint either way on the wire.
+       * </pre>
+       *
+       * <code>optional int32 initial_content_keycode = 8;</code>
+       * @return The initialContentKeycode.
+       */
+      @java.lang.Override
+      public int getInitialContentKeycode() {
+        return initialContentKeycode_;
+      }
+
       private byte memoizedIsInitialized = -1;
       @java.lang.Override
       public final boolean isInitialized() {
@@ -4503,6 +4948,15 @@ public final class Control {
         if (((bitField0_ & 0x00000004) != 0)) {
           output.writeBool(5, availableWhileInCall_);
         }
+        if (((bitField0_ & 0x00000008) != 0)) {
+          output.writeUInt32(6, displayId_);
+        }
+        if (((bitField0_ & 0x00000010) != 0)) {
+          output.writeEnum(7, displayType_);
+        }
+        if (((bitField0_ & 0x00000020) != 0)) {
+          output.writeInt32(8, initialContentKeycode_);
+        }
         getUnknownFields().writeTo(output);
       }
 
@@ -4531,6 +4985,18 @@ public final class Control {
         if (((bitField0_ & 0x00000004) != 0)) {
           size += com.google.protobuf.CodedOutputStream
             .computeBoolSize(5, availableWhileInCall_);
+        }
+        if (((bitField0_ & 0x00000008) != 0)) {
+          size += com.google.protobuf.CodedOutputStream
+            .computeUInt32Size(6, displayId_);
+        }
+        if (((bitField0_ & 0x00000010) != 0)) {
+          size += com.google.protobuf.CodedOutputStream
+            .computeEnumSize(7, displayType_);
+        }
+        if (((bitField0_ & 0x00000020) != 0)) {
+          size += com.google.protobuf.CodedOutputStream
+            .computeInt32Size(8, initialContentKeycode_);
         }
         size += getUnknownFields().getSerializedSize();
         memoizedSize = size;
@@ -4564,6 +5030,20 @@ public final class Control {
           if (getAvailableWhileInCall()
               != other.getAvailableWhileInCall()) return false;
         }
+        if (hasDisplayId() != other.hasDisplayId()) return false;
+        if (hasDisplayId()) {
+          if (getDisplayId()
+              != other.getDisplayId()) return false;
+        }
+        if (hasDisplayType() != other.hasDisplayType()) return false;
+        if (hasDisplayType()) {
+          if (displayType_ != other.displayType_) return false;
+        }
+        if (hasInitialContentKeycode() != other.hasInitialContentKeycode()) return false;
+        if (hasInitialContentKeycode()) {
+          if (getInitialContentKeycode()
+              != other.getInitialContentKeycode()) return false;
+        }
         if (!getUnknownFields().equals(other.getUnknownFields())) return false;
         return true;
       }
@@ -4595,6 +5075,18 @@ public final class Control {
           hash = (37 * hash) + AVAILABLE_WHILE_IN_CALL_FIELD_NUMBER;
           hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
               getAvailableWhileInCall());
+        }
+        if (hasDisplayId()) {
+          hash = (37 * hash) + DISPLAY_ID_FIELD_NUMBER;
+          hash = (53 * hash) + getDisplayId();
+        }
+        if (hasDisplayType()) {
+          hash = (37 * hash) + DISPLAY_TYPE_FIELD_NUMBER;
+          hash = (53 * hash) + displayType_;
+        }
+        if (hasInitialContentKeycode()) {
+          hash = (37 * hash) + INITIAL_CONTENT_KEYCODE_FIELD_NUMBER;
+          hash = (53 * hash) + getInitialContentKeycode();
         }
         hash = (29 * hash) + getUnknownFields().hashCode();
         memoizedHashCode = hash;
@@ -4744,6 +5236,9 @@ public final class Control {
           }
           bitField0_ = (bitField0_ & ~0x00000008);
           availableWhileInCall_ = false;
+          displayId_ = 0;
+          displayType_ = 0;
+          initialContentKeycode_ = 0;
           return this;
         }
 
@@ -4811,6 +5306,18 @@ public final class Control {
           if (((from_bitField0_ & 0x00000010) != 0)) {
             result.availableWhileInCall_ = availableWhileInCall_;
             to_bitField0_ |= 0x00000004;
+          }
+          if (((from_bitField0_ & 0x00000020) != 0)) {
+            result.displayId_ = displayId_;
+            to_bitField0_ |= 0x00000008;
+          }
+          if (((from_bitField0_ & 0x00000040) != 0)) {
+            result.displayType_ = displayType_;
+            to_bitField0_ |= 0x00000010;
+          }
+          if (((from_bitField0_ & 0x00000080) != 0)) {
+            result.initialContentKeycode_ = initialContentKeycode_;
+            to_bitField0_ |= 0x00000020;
           }
           result.bitField0_ |= to_bitField0_;
         }
@@ -4920,6 +5427,15 @@ public final class Control {
           if (other.hasAvailableWhileInCall()) {
             setAvailableWhileInCall(other.getAvailableWhileInCall());
           }
+          if (other.hasDisplayId()) {
+            setDisplayId(other.getDisplayId());
+          }
+          if (other.hasDisplayType()) {
+            setDisplayType(other.getDisplayType());
+          }
+          if (other.hasInitialContentKeycode()) {
+            setInitialContentKeycode(other.getInitialContentKeycode());
+          }
           this.mergeUnknownFields(other.getUnknownFields());
           onChanged();
           return this;
@@ -5014,6 +5530,28 @@ public final class Control {
                   bitField0_ |= 0x00000010;
                   break;
                 } // case 40
+                case 48: {
+                  displayId_ = input.readUInt32();
+                  bitField0_ |= 0x00000020;
+                  break;
+                } // case 48
+                case 56: {
+                  int tmpRaw = input.readEnum();
+                  com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType tmpValue =
+                      com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType.forNumber(tmpRaw);
+                  if (tmpValue == null) {
+                    mergeUnknownVarintField(7, tmpRaw);
+                  } else {
+                    displayType_ = tmpRaw;
+                    bitField0_ |= 0x00000040;
+                  }
+                  break;
+                } // case 56
+                case 64: {
+                  initialContentKeycode_ = input.readInt32();
+                  bitField0_ |= 0x00000080;
+                  break;
+                } // case 64
                 default: {
                   if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                     done = true; // was an endgroup tag
@@ -5634,6 +6172,168 @@ public final class Control {
           onChanged();
           return this;
         }
+
+        private int displayId_ ;
+        /**
+         * <pre>
+         * Video sinks only. One display per channel: the display ids on the focus and input
+         * messages are deprecated in favour of this.
+         * </pre>
+         *
+         * <code>optional uint32 display_id = 6;</code>
+         * @return Whether the displayId field is set.
+         */
+        @java.lang.Override
+        public boolean hasDisplayId() {
+          return ((bitField0_ & 0x00000020) != 0);
+        }
+        /**
+         * <pre>
+         * Video sinks only. One display per channel: the display ids on the focus and input
+         * messages are deprecated in favour of this.
+         * </pre>
+         *
+         * <code>optional uint32 display_id = 6;</code>
+         * @return The displayId.
+         */
+        @java.lang.Override
+        public int getDisplayId() {
+          return displayId_;
+        }
+        /**
+         * <pre>
+         * Video sinks only. One display per channel: the display ids on the focus and input
+         * messages are deprecated in favour of this.
+         * </pre>
+         *
+         * <code>optional uint32 display_id = 6;</code>
+         * @param value The displayId to set.
+         * @return This builder for chaining.
+         */
+        public Builder setDisplayId(int value) {
+
+          displayId_ = value;
+          bitField0_ |= 0x00000020;
+          onChanged();
+          return this;
+        }
+        /**
+         * <pre>
+         * Video sinks only. One display per channel: the display ids on the focus and input
+         * messages are deprecated in favour of this.
+         * </pre>
+         *
+         * <code>optional uint32 display_id = 6;</code>
+         * @return This builder for chaining.
+         */
+        public Builder clearDisplayId() {
+          bitField0_ = (bitField0_ & ~0x00000020);
+          displayId_ = 0;
+          onChanged();
+          return this;
+        }
+
+        private int displayType_ = 0;
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.DisplayType display_type = 7;</code>
+         * @return Whether the displayType field is set.
+         */
+        @java.lang.Override public boolean hasDisplayType() {
+          return ((bitField0_ & 0x00000040) != 0);
+        }
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.DisplayType display_type = 7;</code>
+         * @return The displayType.
+         */
+        @java.lang.Override
+        public com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType getDisplayType() {
+          com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType result = com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType.forNumber(displayType_);
+          return result == null ? com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType.DISPLAY_TYPE_MAIN : result;
+        }
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.DisplayType display_type = 7;</code>
+         * @param value The displayType to set.
+         * @return This builder for chaining.
+         */
+        public Builder setDisplayType(com.andrerinas.openheadunit.aap.protocol.proto.Control.DisplayType value) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          bitField0_ |= 0x00000040;
+          displayType_ = value.getNumber();
+          onChanged();
+          return this;
+        }
+        /**
+         * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.DisplayType display_type = 7;</code>
+         * @return This builder for chaining.
+         */
+        public Builder clearDisplayType() {
+          bitField0_ = (bitField0_ & ~0x00000040);
+          displayType_ = 0;
+          onChanged();
+          return this;
+        }
+
+        private int initialContentKeycode_ ;
+        /**
+         * <pre>
+         * AUXILIARY sinks only, and only KEYCODE_NAVIGATION (65538) or KEYCODE_TURN_CARD (65544).
+         * An int rather than the keycode enum, which is varint either way on the wire.
+         * </pre>
+         *
+         * <code>optional int32 initial_content_keycode = 8;</code>
+         * @return Whether the initialContentKeycode field is set.
+         */
+        @java.lang.Override
+        public boolean hasInitialContentKeycode() {
+          return ((bitField0_ & 0x00000080) != 0);
+        }
+        /**
+         * <pre>
+         * AUXILIARY sinks only, and only KEYCODE_NAVIGATION (65538) or KEYCODE_TURN_CARD (65544).
+         * An int rather than the keycode enum, which is varint either way on the wire.
+         * </pre>
+         *
+         * <code>optional int32 initial_content_keycode = 8;</code>
+         * @return The initialContentKeycode.
+         */
+        @java.lang.Override
+        public int getInitialContentKeycode() {
+          return initialContentKeycode_;
+        }
+        /**
+         * <pre>
+         * AUXILIARY sinks only, and only KEYCODE_NAVIGATION (65538) or KEYCODE_TURN_CARD (65544).
+         * An int rather than the keycode enum, which is varint either way on the wire.
+         * </pre>
+         *
+         * <code>optional int32 initial_content_keycode = 8;</code>
+         * @param value The initialContentKeycode to set.
+         * @return This builder for chaining.
+         */
+        public Builder setInitialContentKeycode(int value) {
+
+          initialContentKeycode_ = value;
+          bitField0_ |= 0x00000080;
+          onChanged();
+          return this;
+        }
+        /**
+         * <pre>
+         * AUXILIARY sinks only, and only KEYCODE_NAVIGATION (65538) or KEYCODE_TURN_CARD (65544).
+         * An int rather than the keycode enum, which is varint either way on the wire.
+         * </pre>
+         *
+         * <code>optional int32 initial_content_keycode = 8;</code>
+         * @return This builder for chaining.
+         */
+        public Builder clearInitialContentKeycode() {
+          bitField0_ = (bitField0_ & ~0x00000080);
+          initialContentKeycode_ = 0;
+          onChanged();
+          return this;
+        }
         @java.lang.Override
         public final Builder setUnknownFields(
             final com.google.protobuf.UnknownFieldSet unknownFields) {
@@ -5748,6 +6448,25 @@ public final class Control {
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.Service.InputSourceService.TouchConfig touchpad = 3;</code>
        */
       com.andrerinas.openheadunit.aap.protocol.proto.Control.Service.InputSourceService.TouchConfigOrBuilder getTouchpadOrBuilder();
+
+      /**
+       * <pre>
+       * The display these inputs belong to, defaulting to the main one.
+       * </pre>
+       *
+       * <code>optional uint32 display_id = 5;</code>
+       * @return Whether the displayId field is set.
+       */
+      boolean hasDisplayId();
+      /**
+       * <pre>
+       * The display these inputs belong to, defaulting to the main one.
+       * </pre>
+       *
+       * <code>optional uint32 display_id = 5;</code>
+       * @return The displayId.
+       */
+      int getDisplayId();
     }
     /**
      * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.Service.InputSourceService}
@@ -6486,6 +7205,33 @@ public final class Control {
         return touchpad_ == null ? com.andrerinas.openheadunit.aap.protocol.proto.Control.Service.InputSourceService.TouchConfig.getDefaultInstance() : touchpad_;
       }
 
+      public static final int DISPLAY_ID_FIELD_NUMBER = 5;
+      private int displayId_ = 0;
+      /**
+       * <pre>
+       * The display these inputs belong to, defaulting to the main one.
+       * </pre>
+       *
+       * <code>optional uint32 display_id = 5;</code>
+       * @return Whether the displayId field is set.
+       */
+      @java.lang.Override
+      public boolean hasDisplayId() {
+        return ((bitField0_ & 0x00000004) != 0);
+      }
+      /**
+       * <pre>
+       * The display these inputs belong to, defaulting to the main one.
+       * </pre>
+       *
+       * <code>optional uint32 display_id = 5;</code>
+       * @return The displayId.
+       */
+      @java.lang.Override
+      public int getDisplayId() {
+        return displayId_;
+      }
+
       private byte memoizedIsInitialized = -1;
       @java.lang.Override
       public final boolean isInitialized() {
@@ -6521,6 +7267,9 @@ public final class Control {
         if (((bitField0_ & 0x00000002) != 0)) {
           output.writeMessage(3, getTouchpad());
         }
+        if (((bitField0_ & 0x00000004) != 0)) {
+          output.writeUInt32(5, displayId_);
+        }
         getUnknownFields().writeTo(output);
       }
 
@@ -6546,6 +7295,10 @@ public final class Control {
         if (((bitField0_ & 0x00000002) != 0)) {
           size += com.google.protobuf.CodedOutputStream
             .computeMessageSize(3, getTouchpad());
+        }
+        if (((bitField0_ & 0x00000004) != 0)) {
+          size += com.google.protobuf.CodedOutputStream
+            .computeUInt32Size(5, displayId_);
         }
         size += getUnknownFields().getSerializedSize();
         memoizedSize = size;
@@ -6574,6 +7327,11 @@ public final class Control {
           if (!getTouchpad()
               .equals(other.getTouchpad())) return false;
         }
+        if (hasDisplayId() != other.hasDisplayId()) return false;
+        if (hasDisplayId()) {
+          if (getDisplayId()
+              != other.getDisplayId()) return false;
+        }
         if (!getUnknownFields().equals(other.getUnknownFields())) return false;
         return true;
       }
@@ -6596,6 +7354,10 @@ public final class Control {
         if (hasTouchpad()) {
           hash = (37 * hash) + TOUCHPAD_FIELD_NUMBER;
           hash = (53 * hash) + getTouchpad().hashCode();
+        }
+        if (hasDisplayId()) {
+          hash = (37 * hash) + DISPLAY_ID_FIELD_NUMBER;
+          hash = (53 * hash) + getDisplayId();
         }
         hash = (29 * hash) + getUnknownFields().hashCode();
         memoizedHashCode = hash;
@@ -6746,6 +7508,7 @@ public final class Control {
             touchpadBuilder_.dispose();
             touchpadBuilder_ = null;
           }
+          displayId_ = 0;
           return this;
         }
 
@@ -6795,6 +7558,10 @@ public final class Control {
                 ? touchpad_
                 : touchpadBuilder_.build();
             to_bitField0_ |= 0x00000002;
+          }
+          if (((from_bitField0_ & 0x00000008) != 0)) {
+            result.displayId_ = displayId_;
+            to_bitField0_ |= 0x00000004;
           }
           result.bitField0_ |= to_bitField0_;
         }
@@ -6859,6 +7626,9 @@ public final class Control {
           }
           if (other.hasTouchpad()) {
             mergeTouchpad(other.getTouchpad());
+          }
+          if (other.hasDisplayId()) {
+            setDisplayId(other.getDisplayId());
           }
           this.mergeUnknownFields(other.getUnknownFields());
           onChanged();
@@ -6926,6 +7696,11 @@ public final class Control {
                   bitField0_ |= 0x00000004;
                   break;
                 } // case 26
+                case 40: {
+                  displayId_ = input.readUInt32();
+                  bitField0_ |= 0x00000008;
+                  break;
+                } // case 40
                 default: {
                   if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                     done = true; // was an endgroup tag
@@ -7267,6 +8042,62 @@ public final class Control {
             touchpad_ = null;
           }
           return touchpadBuilder_;
+        }
+
+        private int displayId_ ;
+        /**
+         * <pre>
+         * The display these inputs belong to, defaulting to the main one.
+         * </pre>
+         *
+         * <code>optional uint32 display_id = 5;</code>
+         * @return Whether the displayId field is set.
+         */
+        @java.lang.Override
+        public boolean hasDisplayId() {
+          return ((bitField0_ & 0x00000008) != 0);
+        }
+        /**
+         * <pre>
+         * The display these inputs belong to, defaulting to the main one.
+         * </pre>
+         *
+         * <code>optional uint32 display_id = 5;</code>
+         * @return The displayId.
+         */
+        @java.lang.Override
+        public int getDisplayId() {
+          return displayId_;
+        }
+        /**
+         * <pre>
+         * The display these inputs belong to, defaulting to the main one.
+         * </pre>
+         *
+         * <code>optional uint32 display_id = 5;</code>
+         * @param value The displayId to set.
+         * @return This builder for chaining.
+         */
+        public Builder setDisplayId(int value) {
+
+          displayId_ = value;
+          bitField0_ |= 0x00000008;
+          onChanged();
+          return this;
+        }
+        /**
+         * <pre>
+         * The display these inputs belong to, defaulting to the main one.
+         * </pre>
+         *
+         * <code>optional uint32 display_id = 5;</code>
+         * @return This builder for chaining.
+         */
+        public Builder clearDisplayId() {
+          bitField0_ = (bitField0_ & ~0x00000008);
+          displayId_ = 0;
+          onChanged();
+          return this;
         }
         @java.lang.Override
         public final Builder setUnknownFields(
@@ -22629,7 +23460,7 @@ public final class Control {
 
     /**
      * <pre>
-     * Before the head unit must close the connection on ping timeout. Default 3000.
+     * Requested ping timeout.
      * </pre>
      *
      * <code>optional uint32 timeout_ms = 1;</code>
@@ -22638,7 +23469,7 @@ public final class Control {
     boolean hasTimeoutMs();
     /**
      * <pre>
-     * Before the head unit must close the connection on ping timeout. Default 3000.
+     * Requested ping timeout.
      * </pre>
      *
      * <code>optional uint32 timeout_ms = 1;</code>
@@ -22648,7 +23479,7 @@ public final class Control {
 
     /**
      * <pre>
-     * Between ping messages. Default 1000.
+     * Requested interval between ping messages.
      * </pre>
      *
      * <code>optional uint32 interval_ms = 2;</code>
@@ -22657,7 +23488,7 @@ public final class Control {
     boolean hasIntervalMs();
     /**
      * <pre>
-     * Between ping messages. Default 1000.
+     * Requested interval between ping messages.
      * </pre>
      *
      * <code>optional uint32 interval_ms = 2;</code>
@@ -22667,7 +23498,7 @@ public final class Control {
 
     /**
      * <pre>
-     * Latency above which the user is told the connection is poor. Default 200.
+     * Requested high-latency threshold.
      * </pre>
      *
      * <code>optional uint32 high_latency_threshold_ms = 3;</code>
@@ -22676,7 +23507,7 @@ public final class Control {
     boolean hasHighLatencyThresholdMs();
     /**
      * <pre>
-     * Latency above which the user is told the connection is poor. Default 200.
+     * Requested high-latency threshold.
      * </pre>
      *
      * <code>optional uint32 high_latency_threshold_ms = 3;</code>
@@ -22686,7 +23517,7 @@ public final class Control {
 
     /**
      * <pre>
-     * Pings above or below the threshold before the verdict flips. Default 5.
+     * Requested count of tracked pings.
      * </pre>
      *
      * <code>optional uint32 tracked_ping_count = 4;</code>
@@ -22695,7 +23526,7 @@ public final class Control {
     boolean hasTrackedPingCount();
     /**
      * <pre>
-     * Pings above or below the threshold before the verdict flips. Default 5.
+     * Requested count of tracked pings.
      * </pre>
      *
      * <code>optional uint32 tracked_ping_count = 4;</code>
@@ -22705,7 +23536,7 @@ public final class Control {
   }
   /**
    * <pre>
-   * How this head unit wants the link run. Defaults in the comments are Android Auto's own.
+   * AA18 xzm has four optional uint32 fields. Receiver timer policy is separate from parsing.
    * </pre>
    *
    * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration}
@@ -22747,7 +23578,7 @@ public final class Control {
     private int timeoutMs_ = 0;
     /**
      * <pre>
-     * Before the head unit must close the connection on ping timeout. Default 3000.
+     * Requested ping timeout.
      * </pre>
      *
      * <code>optional uint32 timeout_ms = 1;</code>
@@ -22759,7 +23590,7 @@ public final class Control {
     }
     /**
      * <pre>
-     * Before the head unit must close the connection on ping timeout. Default 3000.
+     * Requested ping timeout.
      * </pre>
      *
      * <code>optional uint32 timeout_ms = 1;</code>
@@ -22774,7 +23605,7 @@ public final class Control {
     private int intervalMs_ = 0;
     /**
      * <pre>
-     * Between ping messages. Default 1000.
+     * Requested interval between ping messages.
      * </pre>
      *
      * <code>optional uint32 interval_ms = 2;</code>
@@ -22786,7 +23617,7 @@ public final class Control {
     }
     /**
      * <pre>
-     * Between ping messages. Default 1000.
+     * Requested interval between ping messages.
      * </pre>
      *
      * <code>optional uint32 interval_ms = 2;</code>
@@ -22801,7 +23632,7 @@ public final class Control {
     private int highLatencyThresholdMs_ = 0;
     /**
      * <pre>
-     * Latency above which the user is told the connection is poor. Default 200.
+     * Requested high-latency threshold.
      * </pre>
      *
      * <code>optional uint32 high_latency_threshold_ms = 3;</code>
@@ -22813,7 +23644,7 @@ public final class Control {
     }
     /**
      * <pre>
-     * Latency above which the user is told the connection is poor. Default 200.
+     * Requested high-latency threshold.
      * </pre>
      *
      * <code>optional uint32 high_latency_threshold_ms = 3;</code>
@@ -22828,7 +23659,7 @@ public final class Control {
     private int trackedPingCount_ = 0;
     /**
      * <pre>
-     * Pings above or below the threshold before the verdict flips. Default 5.
+     * Requested count of tracked pings.
      * </pre>
      *
      * <code>optional uint32 tracked_ping_count = 4;</code>
@@ -22840,7 +23671,7 @@ public final class Control {
     }
     /**
      * <pre>
-     * Pings above or below the threshold before the verdict flips. Default 5.
+     * Requested count of tracked pings.
      * </pre>
      *
      * <code>optional uint32 tracked_ping_count = 4;</code>
@@ -23063,7 +23894,7 @@ public final class Control {
     }
     /**
      * <pre>
-     * How this head unit wants the link run. Defaults in the comments are Android Auto's own.
+     * AA18 xzm has four optional uint32 fields. Receiver timer policy is separate from parsing.
      * </pre>
      *
      * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration}
@@ -23278,7 +24109,7 @@ public final class Control {
       private int timeoutMs_ ;
       /**
        * <pre>
-       * Before the head unit must close the connection on ping timeout. Default 3000.
+       * Requested ping timeout.
        * </pre>
        *
        * <code>optional uint32 timeout_ms = 1;</code>
@@ -23290,7 +24121,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Before the head unit must close the connection on ping timeout. Default 3000.
+       * Requested ping timeout.
        * </pre>
        *
        * <code>optional uint32 timeout_ms = 1;</code>
@@ -23302,7 +24133,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Before the head unit must close the connection on ping timeout. Default 3000.
+       * Requested ping timeout.
        * </pre>
        *
        * <code>optional uint32 timeout_ms = 1;</code>
@@ -23318,7 +24149,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Before the head unit must close the connection on ping timeout. Default 3000.
+       * Requested ping timeout.
        * </pre>
        *
        * <code>optional uint32 timeout_ms = 1;</code>
@@ -23334,7 +24165,7 @@ public final class Control {
       private int intervalMs_ ;
       /**
        * <pre>
-       * Between ping messages. Default 1000.
+       * Requested interval between ping messages.
        * </pre>
        *
        * <code>optional uint32 interval_ms = 2;</code>
@@ -23346,7 +24177,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Between ping messages. Default 1000.
+       * Requested interval between ping messages.
        * </pre>
        *
        * <code>optional uint32 interval_ms = 2;</code>
@@ -23358,7 +24189,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Between ping messages. Default 1000.
+       * Requested interval between ping messages.
        * </pre>
        *
        * <code>optional uint32 interval_ms = 2;</code>
@@ -23374,7 +24205,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Between ping messages. Default 1000.
+       * Requested interval between ping messages.
        * </pre>
        *
        * <code>optional uint32 interval_ms = 2;</code>
@@ -23390,7 +24221,7 @@ public final class Control {
       private int highLatencyThresholdMs_ ;
       /**
        * <pre>
-       * Latency above which the user is told the connection is poor. Default 200.
+       * Requested high-latency threshold.
        * </pre>
        *
        * <code>optional uint32 high_latency_threshold_ms = 3;</code>
@@ -23402,7 +24233,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Latency above which the user is told the connection is poor. Default 200.
+       * Requested high-latency threshold.
        * </pre>
        *
        * <code>optional uint32 high_latency_threshold_ms = 3;</code>
@@ -23414,7 +24245,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Latency above which the user is told the connection is poor. Default 200.
+       * Requested high-latency threshold.
        * </pre>
        *
        * <code>optional uint32 high_latency_threshold_ms = 3;</code>
@@ -23430,7 +24261,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Latency above which the user is told the connection is poor. Default 200.
+       * Requested high-latency threshold.
        * </pre>
        *
        * <code>optional uint32 high_latency_threshold_ms = 3;</code>
@@ -23446,7 +24277,7 @@ public final class Control {
       private int trackedPingCount_ ;
       /**
        * <pre>
-       * Pings above or below the threshold before the verdict flips. Default 5.
+       * Requested count of tracked pings.
        * </pre>
        *
        * <code>optional uint32 tracked_ping_count = 4;</code>
@@ -23458,7 +24289,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Pings above or below the threshold before the verdict flips. Default 5.
+       * Requested count of tracked pings.
        * </pre>
        *
        * <code>optional uint32 tracked_ping_count = 4;</code>
@@ -23470,7 +24301,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Pings above or below the threshold before the verdict flips. Default 5.
+       * Requested count of tracked pings.
        * </pre>
        *
        * <code>optional uint32 tracked_ping_count = 4;</code>
@@ -23486,7 +24317,7 @@ public final class Control {
       }
       /**
        * <pre>
-       * Pings above or below the threshold before the verdict flips. Default 5.
+       * Requested count of tracked pings.
        * </pre>
        *
        * <code>optional uint32 tracked_ping_count = 4;</code>
@@ -23562,1069 +24393,36 @@ public final class Control {
 
   }
 
-  public interface WirelessTcpConfigurationOrBuilder extends
-      // @@protoc_insertion_point(interface_extends:com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration)
-      com.google.protobuf.MessageOrBuilder {
-
-    /**
-     * <code>optional uint32 socket_receive_buffer_size_kb = 1 [deprecated = true];</code>
-     * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_receive_buffer_size_kb is deprecated.
-     *     See control.proto;l=273
-     * @return Whether the socketReceiveBufferSizeKb field is set.
-     */
-    @java.lang.Deprecated boolean hasSocketReceiveBufferSizeKb();
-    /**
-     * <code>optional uint32 socket_receive_buffer_size_kb = 1 [deprecated = true];</code>
-     * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_receive_buffer_size_kb is deprecated.
-     *     See control.proto;l=273
-     * @return The socketReceiveBufferSizeKb.
-     */
-    @java.lang.Deprecated int getSocketReceiveBufferSizeKb();
-
-    /**
-     * <code>optional uint32 socket_send_buffer_size_kb = 2 [deprecated = true];</code>
-     * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_send_buffer_size_kb is deprecated.
-     *     See control.proto;l=274
-     * @return Whether the socketSendBufferSizeKb field is set.
-     */
-    @java.lang.Deprecated boolean hasSocketSendBufferSizeKb();
-    /**
-     * <code>optional uint32 socket_send_buffer_size_kb = 2 [deprecated = true];</code>
-     * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_send_buffer_size_kb is deprecated.
-     *     See control.proto;l=274
-     * @return The socketSendBufferSizeKb.
-     */
-    @java.lang.Deprecated int getSocketSendBufferSizeKb();
-
-    /**
-     * <pre>
-     * Read timeout before the connection should be closed. Default 5000.
-     * </pre>
-     *
-     * <code>optional uint32 socket_read_timeout_ms = 3;</code>
-     * @return Whether the socketReadTimeoutMs field is set.
-     */
-    boolean hasSocketReadTimeoutMs();
-    /**
-     * <pre>
-     * Read timeout before the connection should be closed. Default 5000.
-     * </pre>
-     *
-     * <code>optional uint32 socket_read_timeout_ms = 3;</code>
-     * @return The socketReadTimeoutMs.
-     */
-    int getSocketReadTimeoutMs();
-
-    /**
-     * <pre>
-     * Default 16384, maximum 65536.
-     * </pre>
-     *
-     * <code>optional uint32 socket_receive_buffer_size = 4;</code>
-     * @return Whether the socketReceiveBufferSize field is set.
-     */
-    boolean hasSocketReceiveBufferSize();
-    /**
-     * <pre>
-     * Default 16384, maximum 65536.
-     * </pre>
-     *
-     * <code>optional uint32 socket_receive_buffer_size = 4;</code>
-     * @return The socketReceiveBufferSize.
-     */
-    int getSocketReceiveBufferSize();
-
-    /**
-     * <pre>
-     * Default 16384.
-     * </pre>
-     *
-     * <code>optional uint32 socket_send_buffer_size = 5;</code>
-     * @return Whether the socketSendBufferSize field is set.
-     */
-    boolean hasSocketSendBufferSize();
-    /**
-     * <pre>
-     * Default 16384.
-     * </pre>
-     *
-     * <code>optional uint32 socket_send_buffer_size = 5;</code>
-     * @return The socketSendBufferSize.
-     */
-    int getSocketSendBufferSize();
-  }
-  /**
-   * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration}
-   */
-  public static final class WirelessTcpConfiguration extends
-      com.google.protobuf.GeneratedMessageV3 implements
-      // @@protoc_insertion_point(message_implements:com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration)
-      WirelessTcpConfigurationOrBuilder {
-  private static final long serialVersionUID = 0L;
-    // Use WirelessTcpConfiguration.newBuilder() to construct.
-    private WirelessTcpConfiguration(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
-      super(builder);
-    }
-    private WirelessTcpConfiguration() {
-    }
-
-    @java.lang.Override
-    @SuppressWarnings({"unused"})
-    protected java.lang.Object newInstance(
-        UnusedPrivateParameter unused) {
-      return new WirelessTcpConfiguration();
-    }
-
-    public static final com.google.protobuf.Descriptors.Descriptor
-        getDescriptor() {
-      return com.andrerinas.openheadunit.aap.protocol.proto.Control.internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_descriptor;
-    }
-
-    @java.lang.Override
-    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
-        internalGetFieldAccessorTable() {
-      return com.andrerinas.openheadunit.aap.protocol.proto.Control.internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_fieldAccessorTable
-          .ensureFieldAccessorsInitialized(
-              com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.class, com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.Builder.class);
-    }
-
-    private int bitField0_;
-    public static final int SOCKET_RECEIVE_BUFFER_SIZE_KB_FIELD_NUMBER = 1;
-    private int socketReceiveBufferSizeKb_ = 0;
-    /**
-     * <code>optional uint32 socket_receive_buffer_size_kb = 1 [deprecated = true];</code>
-     * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_receive_buffer_size_kb is deprecated.
-     *     See control.proto;l=273
-     * @return Whether the socketReceiveBufferSizeKb field is set.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean hasSocketReceiveBufferSizeKb() {
-      return ((bitField0_ & 0x00000001) != 0);
-    }
-    /**
-     * <code>optional uint32 socket_receive_buffer_size_kb = 1 [deprecated = true];</code>
-     * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_receive_buffer_size_kb is deprecated.
-     *     See control.proto;l=273
-     * @return The socketReceiveBufferSizeKb.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public int getSocketReceiveBufferSizeKb() {
-      return socketReceiveBufferSizeKb_;
-    }
-
-    public static final int SOCKET_SEND_BUFFER_SIZE_KB_FIELD_NUMBER = 2;
-    private int socketSendBufferSizeKb_ = 0;
-    /**
-     * <code>optional uint32 socket_send_buffer_size_kb = 2 [deprecated = true];</code>
-     * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_send_buffer_size_kb is deprecated.
-     *     See control.proto;l=274
-     * @return Whether the socketSendBufferSizeKb field is set.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean hasSocketSendBufferSizeKb() {
-      return ((bitField0_ & 0x00000002) != 0);
-    }
-    /**
-     * <code>optional uint32 socket_send_buffer_size_kb = 2 [deprecated = true];</code>
-     * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_send_buffer_size_kb is deprecated.
-     *     See control.proto;l=274
-     * @return The socketSendBufferSizeKb.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public int getSocketSendBufferSizeKb() {
-      return socketSendBufferSizeKb_;
-    }
-
-    public static final int SOCKET_READ_TIMEOUT_MS_FIELD_NUMBER = 3;
-    private int socketReadTimeoutMs_ = 0;
-    /**
-     * <pre>
-     * Read timeout before the connection should be closed. Default 5000.
-     * </pre>
-     *
-     * <code>optional uint32 socket_read_timeout_ms = 3;</code>
-     * @return Whether the socketReadTimeoutMs field is set.
-     */
-    @java.lang.Override
-    public boolean hasSocketReadTimeoutMs() {
-      return ((bitField0_ & 0x00000004) != 0);
-    }
-    /**
-     * <pre>
-     * Read timeout before the connection should be closed. Default 5000.
-     * </pre>
-     *
-     * <code>optional uint32 socket_read_timeout_ms = 3;</code>
-     * @return The socketReadTimeoutMs.
-     */
-    @java.lang.Override
-    public int getSocketReadTimeoutMs() {
-      return socketReadTimeoutMs_;
-    }
-
-    public static final int SOCKET_RECEIVE_BUFFER_SIZE_FIELD_NUMBER = 4;
-    private int socketReceiveBufferSize_ = 0;
-    /**
-     * <pre>
-     * Default 16384, maximum 65536.
-     * </pre>
-     *
-     * <code>optional uint32 socket_receive_buffer_size = 4;</code>
-     * @return Whether the socketReceiveBufferSize field is set.
-     */
-    @java.lang.Override
-    public boolean hasSocketReceiveBufferSize() {
-      return ((bitField0_ & 0x00000008) != 0);
-    }
-    /**
-     * <pre>
-     * Default 16384, maximum 65536.
-     * </pre>
-     *
-     * <code>optional uint32 socket_receive_buffer_size = 4;</code>
-     * @return The socketReceiveBufferSize.
-     */
-    @java.lang.Override
-    public int getSocketReceiveBufferSize() {
-      return socketReceiveBufferSize_;
-    }
-
-    public static final int SOCKET_SEND_BUFFER_SIZE_FIELD_NUMBER = 5;
-    private int socketSendBufferSize_ = 0;
-    /**
-     * <pre>
-     * Default 16384.
-     * </pre>
-     *
-     * <code>optional uint32 socket_send_buffer_size = 5;</code>
-     * @return Whether the socketSendBufferSize field is set.
-     */
-    @java.lang.Override
-    public boolean hasSocketSendBufferSize() {
-      return ((bitField0_ & 0x00000010) != 0);
-    }
-    /**
-     * <pre>
-     * Default 16384.
-     * </pre>
-     *
-     * <code>optional uint32 socket_send_buffer_size = 5;</code>
-     * @return The socketSendBufferSize.
-     */
-    @java.lang.Override
-    public int getSocketSendBufferSize() {
-      return socketSendBufferSize_;
-    }
-
-    private byte memoizedIsInitialized = -1;
-    @java.lang.Override
-    public final boolean isInitialized() {
-      byte isInitialized = memoizedIsInitialized;
-      if (isInitialized == 1) return true;
-      if (isInitialized == 0) return false;
-
-      memoizedIsInitialized = 1;
-      return true;
-    }
-
-    @java.lang.Override
-    public void writeTo(com.google.protobuf.CodedOutputStream output)
-                        throws java.io.IOException {
-      if (((bitField0_ & 0x00000001) != 0)) {
-        output.writeUInt32(1, socketReceiveBufferSizeKb_);
-      }
-      if (((bitField0_ & 0x00000002) != 0)) {
-        output.writeUInt32(2, socketSendBufferSizeKb_);
-      }
-      if (((bitField0_ & 0x00000004) != 0)) {
-        output.writeUInt32(3, socketReadTimeoutMs_);
-      }
-      if (((bitField0_ & 0x00000008) != 0)) {
-        output.writeUInt32(4, socketReceiveBufferSize_);
-      }
-      if (((bitField0_ & 0x00000010) != 0)) {
-        output.writeUInt32(5, socketSendBufferSize_);
-      }
-      getUnknownFields().writeTo(output);
-    }
-
-    @java.lang.Override
-    public int getSerializedSize() {
-      int size = memoizedSize;
-      if (size != -1) return size;
-
-      size = 0;
-      if (((bitField0_ & 0x00000001) != 0)) {
-        size += com.google.protobuf.CodedOutputStream
-          .computeUInt32Size(1, socketReceiveBufferSizeKb_);
-      }
-      if (((bitField0_ & 0x00000002) != 0)) {
-        size += com.google.protobuf.CodedOutputStream
-          .computeUInt32Size(2, socketSendBufferSizeKb_);
-      }
-      if (((bitField0_ & 0x00000004) != 0)) {
-        size += com.google.protobuf.CodedOutputStream
-          .computeUInt32Size(3, socketReadTimeoutMs_);
-      }
-      if (((bitField0_ & 0x00000008) != 0)) {
-        size += com.google.protobuf.CodedOutputStream
-          .computeUInt32Size(4, socketReceiveBufferSize_);
-      }
-      if (((bitField0_ & 0x00000010) != 0)) {
-        size += com.google.protobuf.CodedOutputStream
-          .computeUInt32Size(5, socketSendBufferSize_);
-      }
-      size += getUnknownFields().getSerializedSize();
-      memoizedSize = size;
-      return size;
-    }
-
-    @java.lang.Override
-    public boolean equals(final java.lang.Object obj) {
-      if (obj == this) {
-       return true;
-      }
-      if (!(obj instanceof com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration)) {
-        return super.equals(obj);
-      }
-      com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration other = (com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration) obj;
-
-      if (hasSocketReceiveBufferSizeKb() != other.hasSocketReceiveBufferSizeKb()) return false;
-      if (hasSocketReceiveBufferSizeKb()) {
-        if (getSocketReceiveBufferSizeKb()
-            != other.getSocketReceiveBufferSizeKb()) return false;
-      }
-      if (hasSocketSendBufferSizeKb() != other.hasSocketSendBufferSizeKb()) return false;
-      if (hasSocketSendBufferSizeKb()) {
-        if (getSocketSendBufferSizeKb()
-            != other.getSocketSendBufferSizeKb()) return false;
-      }
-      if (hasSocketReadTimeoutMs() != other.hasSocketReadTimeoutMs()) return false;
-      if (hasSocketReadTimeoutMs()) {
-        if (getSocketReadTimeoutMs()
-            != other.getSocketReadTimeoutMs()) return false;
-      }
-      if (hasSocketReceiveBufferSize() != other.hasSocketReceiveBufferSize()) return false;
-      if (hasSocketReceiveBufferSize()) {
-        if (getSocketReceiveBufferSize()
-            != other.getSocketReceiveBufferSize()) return false;
-      }
-      if (hasSocketSendBufferSize() != other.hasSocketSendBufferSize()) return false;
-      if (hasSocketSendBufferSize()) {
-        if (getSocketSendBufferSize()
-            != other.getSocketSendBufferSize()) return false;
-      }
-      if (!getUnknownFields().equals(other.getUnknownFields())) return false;
-      return true;
-    }
-
-    @java.lang.Override
-    public int hashCode() {
-      if (memoizedHashCode != 0) {
-        return memoizedHashCode;
-      }
-      int hash = 41;
-      hash = (19 * hash) + getDescriptor().hashCode();
-      if (hasSocketReceiveBufferSizeKb()) {
-        hash = (37 * hash) + SOCKET_RECEIVE_BUFFER_SIZE_KB_FIELD_NUMBER;
-        hash = (53 * hash) + getSocketReceiveBufferSizeKb();
-      }
-      if (hasSocketSendBufferSizeKb()) {
-        hash = (37 * hash) + SOCKET_SEND_BUFFER_SIZE_KB_FIELD_NUMBER;
-        hash = (53 * hash) + getSocketSendBufferSizeKb();
-      }
-      if (hasSocketReadTimeoutMs()) {
-        hash = (37 * hash) + SOCKET_READ_TIMEOUT_MS_FIELD_NUMBER;
-        hash = (53 * hash) + getSocketReadTimeoutMs();
-      }
-      if (hasSocketReceiveBufferSize()) {
-        hash = (37 * hash) + SOCKET_RECEIVE_BUFFER_SIZE_FIELD_NUMBER;
-        hash = (53 * hash) + getSocketReceiveBufferSize();
-      }
-      if (hasSocketSendBufferSize()) {
-        hash = (37 * hash) + SOCKET_SEND_BUFFER_SIZE_FIELD_NUMBER;
-        hash = (53 * hash) + getSocketSendBufferSize();
-      }
-      hash = (29 * hash) + getUnknownFields().hashCode();
-      memoizedHashCode = hash;
-      return hash;
-    }
-
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(
-        java.nio.ByteBuffer data)
-        throws com.google.protobuf.InvalidProtocolBufferException {
-      return PARSER.parseFrom(data);
-    }
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(
-        java.nio.ByteBuffer data,
-        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
-        throws com.google.protobuf.InvalidProtocolBufferException {
-      return PARSER.parseFrom(data, extensionRegistry);
-    }
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(
-        com.google.protobuf.ByteString data)
-        throws com.google.protobuf.InvalidProtocolBufferException {
-      return PARSER.parseFrom(data);
-    }
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(
-        com.google.protobuf.ByteString data,
-        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
-        throws com.google.protobuf.InvalidProtocolBufferException {
-      return PARSER.parseFrom(data, extensionRegistry);
-    }
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(byte[] data)
-        throws com.google.protobuf.InvalidProtocolBufferException {
-      return PARSER.parseFrom(data);
-    }
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(
-        byte[] data,
-        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
-        throws com.google.protobuf.InvalidProtocolBufferException {
-      return PARSER.parseFrom(data, extensionRegistry);
-    }
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(java.io.InputStream input)
-        throws java.io.IOException {
-      return com.google.protobuf.GeneratedMessageV3
-          .parseWithIOException(PARSER, input);
-    }
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(
-        java.io.InputStream input,
-        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
-        throws java.io.IOException {
-      return com.google.protobuf.GeneratedMessageV3
-          .parseWithIOException(PARSER, input, extensionRegistry);
-    }
-
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseDelimitedFrom(java.io.InputStream input)
-        throws java.io.IOException {
-      return com.google.protobuf.GeneratedMessageV3
-          .parseDelimitedWithIOException(PARSER, input);
-    }
-
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseDelimitedFrom(
-        java.io.InputStream input,
-        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
-        throws java.io.IOException {
-      return com.google.protobuf.GeneratedMessageV3
-          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
-    }
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(
-        com.google.protobuf.CodedInputStream input)
-        throws java.io.IOException {
-      return com.google.protobuf.GeneratedMessageV3
-          .parseWithIOException(PARSER, input);
-    }
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration parseFrom(
-        com.google.protobuf.CodedInputStream input,
-        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
-        throws java.io.IOException {
-      return com.google.protobuf.GeneratedMessageV3
-          .parseWithIOException(PARSER, input, extensionRegistry);
-    }
-
-    @java.lang.Override
-    public Builder newBuilderForType() { return newBuilder(); }
-    public static Builder newBuilder() {
-      return DEFAULT_INSTANCE.toBuilder();
-    }
-    public static Builder newBuilder(com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration prototype) {
-      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
-    }
-    @java.lang.Override
-    public Builder toBuilder() {
-      return this == DEFAULT_INSTANCE
-          ? new Builder() : new Builder().mergeFrom(this);
-    }
-
-    @java.lang.Override
-    protected Builder newBuilderForType(
-        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
-      Builder builder = new Builder(parent);
-      return builder;
-    }
-    /**
-     * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration}
-     */
-    public static final class Builder extends
-        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
-        // @@protoc_insertion_point(builder_implements:com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration)
-        com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfigurationOrBuilder {
-      public static final com.google.protobuf.Descriptors.Descriptor
-          getDescriptor() {
-        return com.andrerinas.openheadunit.aap.protocol.proto.Control.internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_descriptor;
-      }
-
-      @java.lang.Override
-      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
-          internalGetFieldAccessorTable() {
-        return com.andrerinas.openheadunit.aap.protocol.proto.Control.internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_fieldAccessorTable
-            .ensureFieldAccessorsInitialized(
-                com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.class, com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.Builder.class);
-      }
-
-      // Construct using com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.newBuilder()
-      private Builder() {
-
-      }
-
-      private Builder(
-          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
-        super(parent);
-
-      }
-      @java.lang.Override
-      public Builder clear() {
-        super.clear();
-        bitField0_ = 0;
-        socketReceiveBufferSizeKb_ = 0;
-        socketSendBufferSizeKb_ = 0;
-        socketReadTimeoutMs_ = 0;
-        socketReceiveBufferSize_ = 0;
-        socketSendBufferSize_ = 0;
-        return this;
-      }
-
-      @java.lang.Override
-      public com.google.protobuf.Descriptors.Descriptor
-          getDescriptorForType() {
-        return com.andrerinas.openheadunit.aap.protocol.proto.Control.internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_descriptor;
-      }
-
-      @java.lang.Override
-      public com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration getDefaultInstanceForType() {
-        return com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.getDefaultInstance();
-      }
-
-      @java.lang.Override
-      public com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration build() {
-        com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration result = buildPartial();
-        if (!result.isInitialized()) {
-          throw newUninitializedMessageException(result);
-        }
-        return result;
-      }
-
-      @java.lang.Override
-      public com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration buildPartial() {
-        com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration result = new com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration(this);
-        if (bitField0_ != 0) { buildPartial0(result); }
-        onBuilt();
-        return result;
-      }
-
-      private void buildPartial0(com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration result) {
-        int from_bitField0_ = bitField0_;
-        int to_bitField0_ = 0;
-        if (((from_bitField0_ & 0x00000001) != 0)) {
-          result.socketReceiveBufferSizeKb_ = socketReceiveBufferSizeKb_;
-          to_bitField0_ |= 0x00000001;
-        }
-        if (((from_bitField0_ & 0x00000002) != 0)) {
-          result.socketSendBufferSizeKb_ = socketSendBufferSizeKb_;
-          to_bitField0_ |= 0x00000002;
-        }
-        if (((from_bitField0_ & 0x00000004) != 0)) {
-          result.socketReadTimeoutMs_ = socketReadTimeoutMs_;
-          to_bitField0_ |= 0x00000004;
-        }
-        if (((from_bitField0_ & 0x00000008) != 0)) {
-          result.socketReceiveBufferSize_ = socketReceiveBufferSize_;
-          to_bitField0_ |= 0x00000008;
-        }
-        if (((from_bitField0_ & 0x00000010) != 0)) {
-          result.socketSendBufferSize_ = socketSendBufferSize_;
-          to_bitField0_ |= 0x00000010;
-        }
-        result.bitField0_ |= to_bitField0_;
-      }
-
-      @java.lang.Override
-      public Builder clone() {
-        return super.clone();
-      }
-      @java.lang.Override
-      public Builder setField(
-          com.google.protobuf.Descriptors.FieldDescriptor field,
-          java.lang.Object value) {
-        return super.setField(field, value);
-      }
-      @java.lang.Override
-      public Builder clearField(
-          com.google.protobuf.Descriptors.FieldDescriptor field) {
-        return super.clearField(field);
-      }
-      @java.lang.Override
-      public Builder clearOneof(
-          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
-        return super.clearOneof(oneof);
-      }
-      @java.lang.Override
-      public Builder setRepeatedField(
-          com.google.protobuf.Descriptors.FieldDescriptor field,
-          int index, java.lang.Object value) {
-        return super.setRepeatedField(field, index, value);
-      }
-      @java.lang.Override
-      public Builder addRepeatedField(
-          com.google.protobuf.Descriptors.FieldDescriptor field,
-          java.lang.Object value) {
-        return super.addRepeatedField(field, value);
-      }
-      @java.lang.Override
-      public Builder mergeFrom(com.google.protobuf.Message other) {
-        if (other instanceof com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration) {
-          return mergeFrom((com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration)other);
-        } else {
-          super.mergeFrom(other);
-          return this;
-        }
-      }
-
-      public Builder mergeFrom(com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration other) {
-        if (other == com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.getDefaultInstance()) return this;
-        if (other.hasSocketReceiveBufferSizeKb()) {
-          setSocketReceiveBufferSizeKb(other.getSocketReceiveBufferSizeKb());
-        }
-        if (other.hasSocketSendBufferSizeKb()) {
-          setSocketSendBufferSizeKb(other.getSocketSendBufferSizeKb());
-        }
-        if (other.hasSocketReadTimeoutMs()) {
-          setSocketReadTimeoutMs(other.getSocketReadTimeoutMs());
-        }
-        if (other.hasSocketReceiveBufferSize()) {
-          setSocketReceiveBufferSize(other.getSocketReceiveBufferSize());
-        }
-        if (other.hasSocketSendBufferSize()) {
-          setSocketSendBufferSize(other.getSocketSendBufferSize());
-        }
-        this.mergeUnknownFields(other.getUnknownFields());
-        onChanged();
-        return this;
-      }
-
-      @java.lang.Override
-      public final boolean isInitialized() {
-        return true;
-      }
-
-      @java.lang.Override
-      public Builder mergeFrom(
-          com.google.protobuf.CodedInputStream input,
-          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
-          throws java.io.IOException {
-        if (extensionRegistry == null) {
-          throw new java.lang.NullPointerException();
-        }
-        try {
-          boolean done = false;
-          while (!done) {
-            int tag = input.readTag();
-            switch (tag) {
-              case 0:
-                done = true;
-                break;
-              case 8: {
-                socketReceiveBufferSizeKb_ = input.readUInt32();
-                bitField0_ |= 0x00000001;
-                break;
-              } // case 8
-              case 16: {
-                socketSendBufferSizeKb_ = input.readUInt32();
-                bitField0_ |= 0x00000002;
-                break;
-              } // case 16
-              case 24: {
-                socketReadTimeoutMs_ = input.readUInt32();
-                bitField0_ |= 0x00000004;
-                break;
-              } // case 24
-              case 32: {
-                socketReceiveBufferSize_ = input.readUInt32();
-                bitField0_ |= 0x00000008;
-                break;
-              } // case 32
-              case 40: {
-                socketSendBufferSize_ = input.readUInt32();
-                bitField0_ |= 0x00000010;
-                break;
-              } // case 40
-              default: {
-                if (!super.parseUnknownField(input, extensionRegistry, tag)) {
-                  done = true; // was an endgroup tag
-                }
-                break;
-              } // default:
-            } // switch (tag)
-          } // while (!done)
-        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
-          throw e.unwrapIOException();
-        } finally {
-          onChanged();
-        } // finally
-        return this;
-      }
-      private int bitField0_;
-
-      private int socketReceiveBufferSizeKb_ ;
-      /**
-       * <code>optional uint32 socket_receive_buffer_size_kb = 1 [deprecated = true];</code>
-       * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_receive_buffer_size_kb is deprecated.
-       *     See control.proto;l=273
-       * @return Whether the socketReceiveBufferSizeKb field is set.
-       */
-      @java.lang.Override
-      @java.lang.Deprecated public boolean hasSocketReceiveBufferSizeKb() {
-        return ((bitField0_ & 0x00000001) != 0);
-      }
-      /**
-       * <code>optional uint32 socket_receive_buffer_size_kb = 1 [deprecated = true];</code>
-       * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_receive_buffer_size_kb is deprecated.
-       *     See control.proto;l=273
-       * @return The socketReceiveBufferSizeKb.
-       */
-      @java.lang.Override
-      @java.lang.Deprecated public int getSocketReceiveBufferSizeKb() {
-        return socketReceiveBufferSizeKb_;
-      }
-      /**
-       * <code>optional uint32 socket_receive_buffer_size_kb = 1 [deprecated = true];</code>
-       * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_receive_buffer_size_kb is deprecated.
-       *     See control.proto;l=273
-       * @param value The socketReceiveBufferSizeKb to set.
-       * @return This builder for chaining.
-       */
-      @java.lang.Deprecated public Builder setSocketReceiveBufferSizeKb(int value) {
-
-        socketReceiveBufferSizeKb_ = value;
-        bitField0_ |= 0x00000001;
-        onChanged();
-        return this;
-      }
-      /**
-       * <code>optional uint32 socket_receive_buffer_size_kb = 1 [deprecated = true];</code>
-       * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_receive_buffer_size_kb is deprecated.
-       *     See control.proto;l=273
-       * @return This builder for chaining.
-       */
-      @java.lang.Deprecated public Builder clearSocketReceiveBufferSizeKb() {
-        bitField0_ = (bitField0_ & ~0x00000001);
-        socketReceiveBufferSizeKb_ = 0;
-        onChanged();
-        return this;
-      }
-
-      private int socketSendBufferSizeKb_ ;
-      /**
-       * <code>optional uint32 socket_send_buffer_size_kb = 2 [deprecated = true];</code>
-       * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_send_buffer_size_kb is deprecated.
-       *     See control.proto;l=274
-       * @return Whether the socketSendBufferSizeKb field is set.
-       */
-      @java.lang.Override
-      @java.lang.Deprecated public boolean hasSocketSendBufferSizeKb() {
-        return ((bitField0_ & 0x00000002) != 0);
-      }
-      /**
-       * <code>optional uint32 socket_send_buffer_size_kb = 2 [deprecated = true];</code>
-       * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_send_buffer_size_kb is deprecated.
-       *     See control.proto;l=274
-       * @return The socketSendBufferSizeKb.
-       */
-      @java.lang.Override
-      @java.lang.Deprecated public int getSocketSendBufferSizeKb() {
-        return socketSendBufferSizeKb_;
-      }
-      /**
-       * <code>optional uint32 socket_send_buffer_size_kb = 2 [deprecated = true];</code>
-       * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_send_buffer_size_kb is deprecated.
-       *     See control.proto;l=274
-       * @param value The socketSendBufferSizeKb to set.
-       * @return This builder for chaining.
-       */
-      @java.lang.Deprecated public Builder setSocketSendBufferSizeKb(int value) {
-
-        socketSendBufferSizeKb_ = value;
-        bitField0_ |= 0x00000002;
-        onChanged();
-        return this;
-      }
-      /**
-       * <code>optional uint32 socket_send_buffer_size_kb = 2 [deprecated = true];</code>
-       * @deprecated com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration.socket_send_buffer_size_kb is deprecated.
-       *     See control.proto;l=274
-       * @return This builder for chaining.
-       */
-      @java.lang.Deprecated public Builder clearSocketSendBufferSizeKb() {
-        bitField0_ = (bitField0_ & ~0x00000002);
-        socketSendBufferSizeKb_ = 0;
-        onChanged();
-        return this;
-      }
-
-      private int socketReadTimeoutMs_ ;
-      /**
-       * <pre>
-       * Read timeout before the connection should be closed. Default 5000.
-       * </pre>
-       *
-       * <code>optional uint32 socket_read_timeout_ms = 3;</code>
-       * @return Whether the socketReadTimeoutMs field is set.
-       */
-      @java.lang.Override
-      public boolean hasSocketReadTimeoutMs() {
-        return ((bitField0_ & 0x00000004) != 0);
-      }
-      /**
-       * <pre>
-       * Read timeout before the connection should be closed. Default 5000.
-       * </pre>
-       *
-       * <code>optional uint32 socket_read_timeout_ms = 3;</code>
-       * @return The socketReadTimeoutMs.
-       */
-      @java.lang.Override
-      public int getSocketReadTimeoutMs() {
-        return socketReadTimeoutMs_;
-      }
-      /**
-       * <pre>
-       * Read timeout before the connection should be closed. Default 5000.
-       * </pre>
-       *
-       * <code>optional uint32 socket_read_timeout_ms = 3;</code>
-       * @param value The socketReadTimeoutMs to set.
-       * @return This builder for chaining.
-       */
-      public Builder setSocketReadTimeoutMs(int value) {
-
-        socketReadTimeoutMs_ = value;
-        bitField0_ |= 0x00000004;
-        onChanged();
-        return this;
-      }
-      /**
-       * <pre>
-       * Read timeout before the connection should be closed. Default 5000.
-       * </pre>
-       *
-       * <code>optional uint32 socket_read_timeout_ms = 3;</code>
-       * @return This builder for chaining.
-       */
-      public Builder clearSocketReadTimeoutMs() {
-        bitField0_ = (bitField0_ & ~0x00000004);
-        socketReadTimeoutMs_ = 0;
-        onChanged();
-        return this;
-      }
-
-      private int socketReceiveBufferSize_ ;
-      /**
-       * <pre>
-       * Default 16384, maximum 65536.
-       * </pre>
-       *
-       * <code>optional uint32 socket_receive_buffer_size = 4;</code>
-       * @return Whether the socketReceiveBufferSize field is set.
-       */
-      @java.lang.Override
-      public boolean hasSocketReceiveBufferSize() {
-        return ((bitField0_ & 0x00000008) != 0);
-      }
-      /**
-       * <pre>
-       * Default 16384, maximum 65536.
-       * </pre>
-       *
-       * <code>optional uint32 socket_receive_buffer_size = 4;</code>
-       * @return The socketReceiveBufferSize.
-       */
-      @java.lang.Override
-      public int getSocketReceiveBufferSize() {
-        return socketReceiveBufferSize_;
-      }
-      /**
-       * <pre>
-       * Default 16384, maximum 65536.
-       * </pre>
-       *
-       * <code>optional uint32 socket_receive_buffer_size = 4;</code>
-       * @param value The socketReceiveBufferSize to set.
-       * @return This builder for chaining.
-       */
-      public Builder setSocketReceiveBufferSize(int value) {
-
-        socketReceiveBufferSize_ = value;
-        bitField0_ |= 0x00000008;
-        onChanged();
-        return this;
-      }
-      /**
-       * <pre>
-       * Default 16384, maximum 65536.
-       * </pre>
-       *
-       * <code>optional uint32 socket_receive_buffer_size = 4;</code>
-       * @return This builder for chaining.
-       */
-      public Builder clearSocketReceiveBufferSize() {
-        bitField0_ = (bitField0_ & ~0x00000008);
-        socketReceiveBufferSize_ = 0;
-        onChanged();
-        return this;
-      }
-
-      private int socketSendBufferSize_ ;
-      /**
-       * <pre>
-       * Default 16384.
-       * </pre>
-       *
-       * <code>optional uint32 socket_send_buffer_size = 5;</code>
-       * @return Whether the socketSendBufferSize field is set.
-       */
-      @java.lang.Override
-      public boolean hasSocketSendBufferSize() {
-        return ((bitField0_ & 0x00000010) != 0);
-      }
-      /**
-       * <pre>
-       * Default 16384.
-       * </pre>
-       *
-       * <code>optional uint32 socket_send_buffer_size = 5;</code>
-       * @return The socketSendBufferSize.
-       */
-      @java.lang.Override
-      public int getSocketSendBufferSize() {
-        return socketSendBufferSize_;
-      }
-      /**
-       * <pre>
-       * Default 16384.
-       * </pre>
-       *
-       * <code>optional uint32 socket_send_buffer_size = 5;</code>
-       * @param value The socketSendBufferSize to set.
-       * @return This builder for chaining.
-       */
-      public Builder setSocketSendBufferSize(int value) {
-
-        socketSendBufferSize_ = value;
-        bitField0_ |= 0x00000010;
-        onChanged();
-        return this;
-      }
-      /**
-       * <pre>
-       * Default 16384.
-       * </pre>
-       *
-       * <code>optional uint32 socket_send_buffer_size = 5;</code>
-       * @return This builder for chaining.
-       */
-      public Builder clearSocketSendBufferSize() {
-        bitField0_ = (bitField0_ & ~0x00000010);
-        socketSendBufferSize_ = 0;
-        onChanged();
-        return this;
-      }
-      @java.lang.Override
-      public final Builder setUnknownFields(
-          final com.google.protobuf.UnknownFieldSet unknownFields) {
-        return super.setUnknownFields(unknownFields);
-      }
-
-      @java.lang.Override
-      public final Builder mergeUnknownFields(
-          final com.google.protobuf.UnknownFieldSet unknownFields) {
-        return super.mergeUnknownFields(unknownFields);
-      }
-
-
-      // @@protoc_insertion_point(builder_scope:com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration)
-    }
-
-    // @@protoc_insertion_point(class_scope:com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration)
-    private static final com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration DEFAULT_INSTANCE;
-    static {
-      DEFAULT_INSTANCE = new com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration();
-    }
-
-    public static com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration getDefaultInstance() {
-      return DEFAULT_INSTANCE;
-    }
-
-    @java.lang.Deprecated public static final com.google.protobuf.Parser<WirelessTcpConfiguration>
-        PARSER = new com.google.protobuf.AbstractParser<WirelessTcpConfiguration>() {
-      @java.lang.Override
-      public WirelessTcpConfiguration parsePartialFrom(
-          com.google.protobuf.CodedInputStream input,
-          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
-          throws com.google.protobuf.InvalidProtocolBufferException {
-        Builder builder = newBuilder();
-        try {
-          builder.mergeFrom(input, extensionRegistry);
-        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
-          throw e.setUnfinishedMessage(builder.buildPartial());
-        } catch (com.google.protobuf.UninitializedMessageException e) {
-          throw e.asInvalidProtocolBufferException().setUnfinishedMessage(builder.buildPartial());
-        } catch (java.io.IOException e) {
-          throw new com.google.protobuf.InvalidProtocolBufferException(e)
-              .setUnfinishedMessage(builder.buildPartial());
-        }
-        return builder.buildPartial();
-      }
-    };
-
-    public static com.google.protobuf.Parser<WirelessTcpConfiguration> parser() {
-      return PARSER;
-    }
-
-    @java.lang.Override
-    public com.google.protobuf.Parser<WirelessTcpConfiguration> getParserForType() {
-      return PARSER;
-    }
-
-    @java.lang.Override
-    public com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration getDefaultInstanceForType() {
-      return DEFAULT_INSTANCE;
-    }
-
-  }
-
   public interface ConnectionConfigurationOrBuilder extends
       // @@protoc_insertion_point(interface_extends:com.andrerinas.openheadunit.aap.protocol.proto.ConnectionConfiguration)
       com.google.protobuf.MessageOrBuilder {
 
     /**
+     * <pre>
+     * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+     * </pre>
+     *
      * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
      * @return Whether the pingConfiguration field is set.
      */
     boolean hasPingConfiguration();
     /**
+     * <pre>
+     * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+     * </pre>
+     *
      * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
      * @return The pingConfiguration.
      */
     com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfiguration getPingConfiguration();
     /**
+     * <pre>
+     * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+     * </pre>
+     *
      * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
      */
     com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfigurationOrBuilder getPingConfigurationOrBuilder();
-
-    /**
-     * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-     * @return Whether the wirelessTcpConfiguration field is set.
-     */
-    boolean hasWirelessTcpConfiguration();
-    /**
-     * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-     * @return The wirelessTcpConfiguration.
-     */
-    com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration getWirelessTcpConfiguration();
-    /**
-     * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-     */
-    com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfigurationOrBuilder getWirelessTcpConfigurationOrBuilder();
   }
   /**
    * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.ConnectionConfiguration}
@@ -24665,6 +24463,10 @@ public final class Control {
     public static final int PING_CONFIGURATION_FIELD_NUMBER = 1;
     private com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfiguration pingConfiguration_;
     /**
+     * <pre>
+     * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+     * </pre>
+     *
      * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
      * @return Whether the pingConfiguration field is set.
      */
@@ -24673,6 +24475,10 @@ public final class Control {
       return ((bitField0_ & 0x00000001) != 0);
     }
     /**
+     * <pre>
+     * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+     * </pre>
+     *
      * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
      * @return The pingConfiguration.
      */
@@ -24681,37 +24487,15 @@ public final class Control {
       return pingConfiguration_ == null ? com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfiguration.getDefaultInstance() : pingConfiguration_;
     }
     /**
+     * <pre>
+     * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+     * </pre>
+     *
      * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
      */
     @java.lang.Override
     public com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfigurationOrBuilder getPingConfigurationOrBuilder() {
       return pingConfiguration_ == null ? com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfiguration.getDefaultInstance() : pingConfiguration_;
-    }
-
-    public static final int WIRELESS_TCP_CONFIGURATION_FIELD_NUMBER = 2;
-    private com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration wirelessTcpConfiguration_;
-    /**
-     * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-     * @return Whether the wirelessTcpConfiguration field is set.
-     */
-    @java.lang.Override
-    public boolean hasWirelessTcpConfiguration() {
-      return ((bitField0_ & 0x00000002) != 0);
-    }
-    /**
-     * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-     * @return The wirelessTcpConfiguration.
-     */
-    @java.lang.Override
-    public com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration getWirelessTcpConfiguration() {
-      return wirelessTcpConfiguration_ == null ? com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.getDefaultInstance() : wirelessTcpConfiguration_;
-    }
-    /**
-     * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-     */
-    @java.lang.Override
-    public com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfigurationOrBuilder getWirelessTcpConfigurationOrBuilder() {
-      return wirelessTcpConfiguration_ == null ? com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.getDefaultInstance() : wirelessTcpConfiguration_;
     }
 
     private byte memoizedIsInitialized = -1;
@@ -24731,9 +24515,6 @@ public final class Control {
       if (((bitField0_ & 0x00000001) != 0)) {
         output.writeMessage(1, getPingConfiguration());
       }
-      if (((bitField0_ & 0x00000002) != 0)) {
-        output.writeMessage(2, getWirelessTcpConfiguration());
-      }
       getUnknownFields().writeTo(output);
     }
 
@@ -24746,10 +24527,6 @@ public final class Control {
       if (((bitField0_ & 0x00000001) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeMessageSize(1, getPingConfiguration());
-      }
-      if (((bitField0_ & 0x00000002) != 0)) {
-        size += com.google.protobuf.CodedOutputStream
-          .computeMessageSize(2, getWirelessTcpConfiguration());
       }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
@@ -24771,11 +24548,6 @@ public final class Control {
         if (!getPingConfiguration()
             .equals(other.getPingConfiguration())) return false;
       }
-      if (hasWirelessTcpConfiguration() != other.hasWirelessTcpConfiguration()) return false;
-      if (hasWirelessTcpConfiguration()) {
-        if (!getWirelessTcpConfiguration()
-            .equals(other.getWirelessTcpConfiguration())) return false;
-      }
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -24790,10 +24562,6 @@ public final class Control {
       if (hasPingConfiguration()) {
         hash = (37 * hash) + PING_CONFIGURATION_FIELD_NUMBER;
         hash = (53 * hash) + getPingConfiguration().hashCode();
-      }
-      if (hasWirelessTcpConfiguration()) {
-        hash = (37 * hash) + WIRELESS_TCP_CONFIGURATION_FIELD_NUMBER;
-        hash = (53 * hash) + getWirelessTcpConfiguration().hashCode();
       }
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
@@ -24926,7 +24694,6 @@ public final class Control {
         if (com.google.protobuf.GeneratedMessageV3
                 .alwaysUseFieldBuilders) {
           getPingConfigurationFieldBuilder();
-          getWirelessTcpConfigurationFieldBuilder();
         }
       }
       @java.lang.Override
@@ -24937,11 +24704,6 @@ public final class Control {
         if (pingConfigurationBuilder_ != null) {
           pingConfigurationBuilder_.dispose();
           pingConfigurationBuilder_ = null;
-        }
-        wirelessTcpConfiguration_ = null;
-        if (wirelessTcpConfigurationBuilder_ != null) {
-          wirelessTcpConfigurationBuilder_.dispose();
-          wirelessTcpConfigurationBuilder_ = null;
         }
         return this;
       }
@@ -24982,12 +24744,6 @@ public final class Control {
               ? pingConfiguration_
               : pingConfigurationBuilder_.build();
           to_bitField0_ |= 0x00000001;
-        }
-        if (((from_bitField0_ & 0x00000002) != 0)) {
-          result.wirelessTcpConfiguration_ = wirelessTcpConfigurationBuilder_ == null
-              ? wirelessTcpConfiguration_
-              : wirelessTcpConfigurationBuilder_.build();
-          to_bitField0_ |= 0x00000002;
         }
         result.bitField0_ |= to_bitField0_;
       }
@@ -25039,9 +24795,6 @@ public final class Control {
         if (other.hasPingConfiguration()) {
           mergePingConfiguration(other.getPingConfiguration());
         }
-        if (other.hasWirelessTcpConfiguration()) {
-          mergeWirelessTcpConfiguration(other.getWirelessTcpConfiguration());
-        }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
         return this;
@@ -25075,13 +24828,6 @@ public final class Control {
                 bitField0_ |= 0x00000001;
                 break;
               } // case 10
-              case 18: {
-                input.readMessage(
-                    getWirelessTcpConfigurationFieldBuilder().getBuilder(),
-                    extensionRegistry);
-                bitField0_ |= 0x00000002;
-                break;
-              } // case 18
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -25103,6 +24849,10 @@ public final class Control {
       private com.google.protobuf.SingleFieldBuilderV3<
           com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfiguration, com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfiguration.Builder, com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfigurationOrBuilder> pingConfigurationBuilder_;
       /**
+       * <pre>
+       * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+       * </pre>
+       *
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
        * @return Whether the pingConfiguration field is set.
        */
@@ -25110,6 +24860,10 @@ public final class Control {
         return ((bitField0_ & 0x00000001) != 0);
       }
       /**
+       * <pre>
+       * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+       * </pre>
+       *
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
        * @return The pingConfiguration.
        */
@@ -25121,6 +24875,10 @@ public final class Control {
         }
       }
       /**
+       * <pre>
+       * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+       * </pre>
+       *
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
        */
       public Builder setPingConfiguration(com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfiguration value) {
@@ -25137,6 +24895,10 @@ public final class Control {
         return this;
       }
       /**
+       * <pre>
+       * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+       * </pre>
+       *
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
        */
       public Builder setPingConfiguration(
@@ -25151,6 +24913,10 @@ public final class Control {
         return this;
       }
       /**
+       * <pre>
+       * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+       * </pre>
+       *
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
        */
       public Builder mergePingConfiguration(com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfiguration value) {
@@ -25172,6 +24938,10 @@ public final class Control {
         return this;
       }
       /**
+       * <pre>
+       * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+       * </pre>
+       *
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
        */
       public Builder clearPingConfiguration() {
@@ -25185,6 +24955,10 @@ public final class Control {
         return this;
       }
       /**
+       * <pre>
+       * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+       * </pre>
+       *
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
        */
       public com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfiguration.Builder getPingConfigurationBuilder() {
@@ -25193,6 +24967,10 @@ public final class Control {
         return getPingConfigurationFieldBuilder().getBuilder();
       }
       /**
+       * <pre>
+       * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+       * </pre>
+       *
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
        */
       public com.andrerinas.openheadunit.aap.protocol.proto.Control.PingConfigurationOrBuilder getPingConfigurationOrBuilder() {
@@ -25204,6 +24982,10 @@ public final class Control {
         }
       }
       /**
+       * <pre>
+       * AA18 xwc has no field 2; preserve unknown fields without inventing TCP settings.
+       * </pre>
+       *
        * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.PingConfiguration ping_configuration = 1;</code>
        */
       private com.google.protobuf.SingleFieldBuilderV3<
@@ -25218,127 +25000,6 @@ public final class Control {
           pingConfiguration_ = null;
         }
         return pingConfigurationBuilder_;
-      }
-
-      private com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration wirelessTcpConfiguration_;
-      private com.google.protobuf.SingleFieldBuilderV3<
-          com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration, com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.Builder, com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfigurationOrBuilder> wirelessTcpConfigurationBuilder_;
-      /**
-       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-       * @return Whether the wirelessTcpConfiguration field is set.
-       */
-      public boolean hasWirelessTcpConfiguration() {
-        return ((bitField0_ & 0x00000002) != 0);
-      }
-      /**
-       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-       * @return The wirelessTcpConfiguration.
-       */
-      public com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration getWirelessTcpConfiguration() {
-        if (wirelessTcpConfigurationBuilder_ == null) {
-          return wirelessTcpConfiguration_ == null ? com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.getDefaultInstance() : wirelessTcpConfiguration_;
-        } else {
-          return wirelessTcpConfigurationBuilder_.getMessage();
-        }
-      }
-      /**
-       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-       */
-      public Builder setWirelessTcpConfiguration(com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration value) {
-        if (wirelessTcpConfigurationBuilder_ == null) {
-          if (value == null) {
-            throw new NullPointerException();
-          }
-          wirelessTcpConfiguration_ = value;
-        } else {
-          wirelessTcpConfigurationBuilder_.setMessage(value);
-        }
-        bitField0_ |= 0x00000002;
-        onChanged();
-        return this;
-      }
-      /**
-       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-       */
-      public Builder setWirelessTcpConfiguration(
-          com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.Builder builderForValue) {
-        if (wirelessTcpConfigurationBuilder_ == null) {
-          wirelessTcpConfiguration_ = builderForValue.build();
-        } else {
-          wirelessTcpConfigurationBuilder_.setMessage(builderForValue.build());
-        }
-        bitField0_ |= 0x00000002;
-        onChanged();
-        return this;
-      }
-      /**
-       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-       */
-      public Builder mergeWirelessTcpConfiguration(com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration value) {
-        if (wirelessTcpConfigurationBuilder_ == null) {
-          if (((bitField0_ & 0x00000002) != 0) &&
-            wirelessTcpConfiguration_ != null &&
-            wirelessTcpConfiguration_ != com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.getDefaultInstance()) {
-            getWirelessTcpConfigurationBuilder().mergeFrom(value);
-          } else {
-            wirelessTcpConfiguration_ = value;
-          }
-        } else {
-          wirelessTcpConfigurationBuilder_.mergeFrom(value);
-        }
-        if (wirelessTcpConfiguration_ != null) {
-          bitField0_ |= 0x00000002;
-          onChanged();
-        }
-        return this;
-      }
-      /**
-       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-       */
-      public Builder clearWirelessTcpConfiguration() {
-        bitField0_ = (bitField0_ & ~0x00000002);
-        wirelessTcpConfiguration_ = null;
-        if (wirelessTcpConfigurationBuilder_ != null) {
-          wirelessTcpConfigurationBuilder_.dispose();
-          wirelessTcpConfigurationBuilder_ = null;
-        }
-        onChanged();
-        return this;
-      }
-      /**
-       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-       */
-      public com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.Builder getWirelessTcpConfigurationBuilder() {
-        bitField0_ |= 0x00000002;
-        onChanged();
-        return getWirelessTcpConfigurationFieldBuilder().getBuilder();
-      }
-      /**
-       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-       */
-      public com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfigurationOrBuilder getWirelessTcpConfigurationOrBuilder() {
-        if (wirelessTcpConfigurationBuilder_ != null) {
-          return wirelessTcpConfigurationBuilder_.getMessageOrBuilder();
-        } else {
-          return wirelessTcpConfiguration_ == null ?
-              com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.getDefaultInstance() : wirelessTcpConfiguration_;
-        }
-      }
-      /**
-       * <code>optional .com.andrerinas.openheadunit.aap.protocol.proto.WirelessTcpConfiguration wireless_tcp_configuration = 2;</code>
-       */
-      private com.google.protobuf.SingleFieldBuilderV3<
-          com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration, com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.Builder, com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfigurationOrBuilder> 
-          getWirelessTcpConfigurationFieldBuilder() {
-        if (wirelessTcpConfigurationBuilder_ == null) {
-          wirelessTcpConfigurationBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
-              com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration, com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfiguration.Builder, com.andrerinas.openheadunit.aap.protocol.proto.Control.WirelessTcpConfigurationOrBuilder>(
-                  getWirelessTcpConfiguration(),
-                  getParentForChildren(),
-                  isClean());
-          wirelessTcpConfiguration_ = null;
-        }
-        return wirelessTcpConfigurationBuilder_;
       }
       @java.lang.Override
       public final Builder setUnknownFields(
@@ -25407,21 +25068,10 @@ public final class Control {
   public interface VersionRequestOptionsOrBuilder extends
       // @@protoc_insertion_point(interface_extends:com.andrerinas.openheadunit.aap.protocol.proto.VersionRequestOptions)
       com.google.protobuf.MessageOrBuilder {
-
-    /**
-     * <code>optional int64 snapshot_version = 1;</code>
-     * @return Whether the snapshotVersion field is set.
-     */
-    boolean hasSnapshotVersion();
-    /**
-     * <code>optional int64 snapshot_version = 1;</code>
-     * @return The snapshotVersion.
-     */
-    long getSnapshotVersion();
   }
   /**
    * <pre>
-   * Appended to the raw VersionRequest frame after major and minor. We send none.
+   * AA18 yck is empty. We append no options to the raw major/minor request.
    * </pre>
    *
    * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.VersionRequestOptions}
@@ -25458,26 +25108,6 @@ public final class Control {
               com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions.class, com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions.Builder.class);
     }
 
-    private int bitField0_;
-    public static final int SNAPSHOT_VERSION_FIELD_NUMBER = 1;
-    private long snapshotVersion_ = 0L;
-    /**
-     * <code>optional int64 snapshot_version = 1;</code>
-     * @return Whether the snapshotVersion field is set.
-     */
-    @java.lang.Override
-    public boolean hasSnapshotVersion() {
-      return ((bitField0_ & 0x00000001) != 0);
-    }
-    /**
-     * <code>optional int64 snapshot_version = 1;</code>
-     * @return The snapshotVersion.
-     */
-    @java.lang.Override
-    public long getSnapshotVersion() {
-      return snapshotVersion_;
-    }
-
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -25492,9 +25122,6 @@ public final class Control {
     @java.lang.Override
     public void writeTo(com.google.protobuf.CodedOutputStream output)
                         throws java.io.IOException {
-      if (((bitField0_ & 0x00000001) != 0)) {
-        output.writeInt64(1, snapshotVersion_);
-      }
       getUnknownFields().writeTo(output);
     }
 
@@ -25504,10 +25131,6 @@ public final class Control {
       if (size != -1) return size;
 
       size = 0;
-      if (((bitField0_ & 0x00000001) != 0)) {
-        size += com.google.protobuf.CodedOutputStream
-          .computeInt64Size(1, snapshotVersion_);
-      }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
       return size;
@@ -25523,11 +25146,6 @@ public final class Control {
       }
       com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions other = (com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions) obj;
 
-      if (hasSnapshotVersion() != other.hasSnapshotVersion()) return false;
-      if (hasSnapshotVersion()) {
-        if (getSnapshotVersion()
-            != other.getSnapshotVersion()) return false;
-      }
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -25539,11 +25157,6 @@ public final class Control {
       }
       int hash = 41;
       hash = (19 * hash) + getDescriptor().hashCode();
-      if (hasSnapshotVersion()) {
-        hash = (37 * hash) + SNAPSHOT_VERSION_FIELD_NUMBER;
-        hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
-            getSnapshotVersion());
-      }
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
       return hash;
@@ -25643,7 +25256,7 @@ public final class Control {
     }
     /**
      * <pre>
-     * Appended to the raw VersionRequest frame after major and minor. We send none.
+     * AA18 yck is empty. We append no options to the raw major/minor request.
      * </pre>
      *
      * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.VersionRequestOptions}
@@ -25678,8 +25291,6 @@ public final class Control {
       @java.lang.Override
       public Builder clear() {
         super.clear();
-        bitField0_ = 0;
-        snapshotVersion_ = 0L;
         return this;
       }
 
@@ -25706,19 +25317,8 @@ public final class Control {
       @java.lang.Override
       public com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions buildPartial() {
         com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions result = new com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions(this);
-        if (bitField0_ != 0) { buildPartial0(result); }
         onBuilt();
         return result;
-      }
-
-      private void buildPartial0(com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions result) {
-        int from_bitField0_ = bitField0_;
-        int to_bitField0_ = 0;
-        if (((from_bitField0_ & 0x00000001) != 0)) {
-          result.snapshotVersion_ = snapshotVersion_;
-          to_bitField0_ |= 0x00000001;
-        }
-        result.bitField0_ |= to_bitField0_;
       }
 
       @java.lang.Override
@@ -25765,9 +25365,6 @@ public final class Control {
 
       public Builder mergeFrom(com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions other) {
         if (other == com.andrerinas.openheadunit.aap.protocol.proto.Control.VersionRequestOptions.getDefaultInstance()) return this;
-        if (other.hasSnapshotVersion()) {
-          setSnapshotVersion(other.getSnapshotVersion());
-        }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
         return this;
@@ -25794,11 +25391,6 @@ public final class Control {
               case 0:
                 done = true;
                 break;
-              case 8: {
-                snapshotVersion_ = input.readInt64();
-                bitField0_ |= 0x00000001;
-                break;
-              } // case 8
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -25812,47 +25404,6 @@ public final class Control {
         } finally {
           onChanged();
         } // finally
-        return this;
-      }
-      private int bitField0_;
-
-      private long snapshotVersion_ ;
-      /**
-       * <code>optional int64 snapshot_version = 1;</code>
-       * @return Whether the snapshotVersion field is set.
-       */
-      @java.lang.Override
-      public boolean hasSnapshotVersion() {
-        return ((bitField0_ & 0x00000001) != 0);
-      }
-      /**
-       * <code>optional int64 snapshot_version = 1;</code>
-       * @return The snapshotVersion.
-       */
-      @java.lang.Override
-      public long getSnapshotVersion() {
-        return snapshotVersion_;
-      }
-      /**
-       * <code>optional int64 snapshot_version = 1;</code>
-       * @param value The snapshotVersion to set.
-       * @return This builder for chaining.
-       */
-      public Builder setSnapshotVersion(long value) {
-
-        snapshotVersion_ = value;
-        bitField0_ |= 0x00000001;
-        onChanged();
-        return this;
-      }
-      /**
-       * <code>optional int64 snapshot_version = 1;</code>
-       * @return This builder for chaining.
-       */
-      public Builder clearSnapshotVersion() {
-        bitField0_ = (bitField0_ & ~0x00000001);
-        snapshotVersion_ = 0L;
-        onChanged();
         return this;
       }
       @java.lang.Override
@@ -25940,9 +25491,8 @@ public final class Control {
   }
   /**
    * <pre>
-   * Appended to the raw VersionResponse frame after major, minor and status. The phone uses it to
-   * ask this head unit to change connection parameters; the agreed set goes back out in
-   * ServiceDiscoveryResponse field 16.
+   * Optional tail after the raw response major/minor/status. AA18 ycl contains only field 1.
+   * Retaining the request does not mean the receiver has applied the phone's requested timers.
    * </pre>
    *
    * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.VersionResponseOptions}
@@ -26170,9 +25720,8 @@ public final class Control {
     }
     /**
      * <pre>
-     * Appended to the raw VersionResponse frame after major, minor and status. The phone uses it to
-     * ask this head unit to change connection parameters; the agreed set goes back out in
-     * ServiceDiscoveryResponse field 16.
+     * Optional tail after the raw response major/minor/status. AA18 ycl contains only field 1.
+     * Retaining the request does not mean the receiver has applied the phone's requested timers.
      * </pre>
      *
      * Protobuf type {@code com.andrerinas.openheadunit.aap.protocol.proto.VersionResponseOptions}
@@ -37293,11 +36842,6 @@ public final class Control {
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_com_andrerinas_openheadunit_aap_protocol_proto_PingConfiguration_fieldAccessorTable;
   private static final com.google.protobuf.Descriptors.Descriptor
-    internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_descriptor;
-  private static final 
-    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
-      internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_fieldAccessorTable;
-  private static final com.google.protobuf.Descriptors.Descriptor
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ConnectionConfiguration_descriptor;
   private static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
@@ -37408,7 +36952,7 @@ public final class Control {
     java.lang.String[] descriptorData = {
       "\n\rcontrol.proto\022.com.andrerinas.openhead" +
       "unit.aap.protocol.proto\032\014common.proto\032\013m" +
-      "edia.proto\032\rsensors.proto\"\370\"\n\007Service\022h\n" +
+      "edia.proto\032\rsensors.proto\"\341$\n\007Service\022h\n" +
       "\024phone_status_service\030\n \001(\0132J.com.andrer" +
       "inas.openheadunit.aap.protocol.proto.Ser" +
       "vice.PhoneStatusService\022\n\n\002id\030\001 \002(\r\022j\n\025s" +
@@ -37444,7 +36988,7 @@ public final class Control {
       "nheadunit.aap.protocol.proto.Service.Sen" +
       "sorSourceService.Sensor\032R\n\006Sensor\022H\n\004typ" +
       "e\030\001 \002(\0162:.com.andrerinas.openheadunit.aa" +
-      "p.protocol.proto.SensorType\032\266\t\n\020MediaSin" +
+      "p.protocol.proto.SensorType\032\213\013\n\020MediaSin" +
       "kService\022V\n\016available_type\030\001 \002(\0162>.com.a" +
       "ndrerinas.openheadunit.aap.protocol.prot" +
       "o.MediaCodecType\022S\n\naudio_type\030\002 \001(\0162?.c" +
@@ -37455,211 +36999,210 @@ public final class Control {
       "o_configs\030\004 \003(\0132[.com.andrerinas.openhea" +
       "dunit.aap.protocol.proto.Service.MediaSi" +
       "nkService.VideoConfiguration\022\037\n\027availabl" +
-      "e_while_in_call\030\005 \001(\010\032\204\006\n\022VideoConfigura" +
-      "tion\022\216\001\n\020codec_resolution\030\001 \002(\0162t.com.an" +
-      "drerinas.openheadunit.aap.protocol.proto" +
-      ".Service.MediaSinkService.VideoConfigura" +
-      "tion.VideoCodecResolutionType\022\202\001\n\nframe_" +
-      "rate\030\002 \002(\0162n.com.andrerinas.openheadunit" +
-      ".aap.protocol.proto.Service.MediaSinkSer" +
-      "vice.VideoConfiguration.VideoFrameRateTy" +
-      "pe\022\024\n\014margin_width\030\003 \002(\r\022\025\n\rmargin_heigh" +
-      "t\030\004 \002(\r\022\017\n\007density\030\005 \002(\r\022 \n\030decoder_addi" +
-      "tional_depth\030\006 \001(\r\022\030\n\020viewing_distance\030\007" +
-      " \001(\r\022\035\n\025pixel_aspect_ratio_e4\030\010 \001(\r\022\024\n\014r" +
-      "eal_density\030\t \001(\r\022X\n\020video_codec_type\030\n " +
-      "\001(\0162>.com.andrerinas.openheadunit.aap.pr" +
-      "otocol.proto.MediaCodecType\"\246\001\n\030VideoCod" +
-      "ecResolutionType\022\014\n\010_800x480\020\001\022\r\n\t_1280x" +
-      "720\020\002\022\016\n\n_1920x1080\020\003\022\016\n\n_2560x1440\020\004\022\016\n" +
-      "\n_3840x2160\020\005\022\r\n\t_720x1280\020\006\022\016\n\n_1080x19" +
-      "20\020\007\022\016\n\n_1440x2560\020\010\022\016\n\n_2160x3840\020\t\"&\n\022" +
-      "VideoFrameRateType\022\007\n\003_60\020\001\022\007\n\003_30\020\002\032\265\002\n" +
-      "\022InputSourceService\022\032\n\022keycodes_supporte" +
-      "d\030\001 \003(\r\022k\n\013touchscreen\030\002 \001(\0132V.com.andre" +
-      "rinas.openheadunit.aap.protocol.proto.Se" +
-      "rvice.InputSourceService.TouchConfig\022h\n\010" +
-      "touchpad\030\003 \001(\0132V.com.andrerinas.openhead" +
-      "unit.aap.protocol.proto.Service.InputSou" +
-      "rceService.TouchConfig\032,\n\013TouchConfig\022\r\n" +
-      "\005width\030\001 \002(\r\022\016\n\006height\030\002 \002(\r\032\335\001\n\022MediaSo" +
-      "urceService\022L\n\004type\030\001 \002(\0162>.com.andrerin" +
-      "as.openheadunit.aap.protocol.proto.Media" +
-      "CodecType\022X\n\014audio_config\030\002 \002(\0132B.com.an" +
-      "drerinas.openheadunit.aap.protocol.proto" +
-      ".AudioConfiguration\022\037\n\027available_while_i" +
-      "n_call\030\003 \001(\010\032\222\001\n\020BluetoothService\022\023\n\013car" +
-      "_address\030\001 \002(\t\022i\n\031supported_pairing_meth" +
-      "ods\030\002 \003(\0162F.com.andrerinas.openheadunit." +
-      "aap.protocol.proto.BluetoothPairingMetho" +
-      "d\032\234\003\n\027NavigationStatusService\022\033\n\023minimum" +
-      "_interval_ms\030\001 \002(\r\022i\n\004type\030\002 \002(\0162[.com.a" +
-      "ndrerinas.openheadunit.aap.protocol.prot" +
-      "o.Service.NavigationStatusService.Cluste" +
-      "rType\022s\n\rimage_options\030\003 \001(\0132\\.com.andre" +
-      "rinas.openheadunit.aap.protocol.proto.Se" +
-      "rvice.NavigationStatusService.ImageOptio" +
-      "ns\032G\n\014ImageOptions\022\r\n\005width\030\001 \002(\005\022\016\n\006hei" +
-      "ght\030\002 \002(\005\022\030\n\020colour_deth_bits\030\003 \002(\005\";\n\013C" +
-      "lusterType\022\030\n\024CustomImageSupported\020\001\022\022\n\016" +
-      "ImageCodesOnly\020\002\032\034\n\032MediaPlaybackStatusS" +
-      "ervice\032\344\001\n\020PhoneStatus_Call\022X\n\005state\030\001 \001" +
-      "(\0162I.com.andrerinas.openheadunit.aap.pro" +
-      "tocol.proto.Service.PhoneStatus_State\022\035\n" +
-      "\025call_duration_seconds\030\002 \001(\r\022\025\n\rcaller_n" +
-      "umber\030\003 \001(\t\022\021\n\tcaller_id\030\004 \001(\t\022\032\n\022caller" +
-      "_number_type\030\005 \001(\t\022\021\n\tthumbnail\030\006 \001(\014\032=\n" +
-      "\021PhoneStatus_Input\022\025\n\rcaller_number\030\001 \001(" +
-      "\t\022\021\n\tcaller_id\030\002 \001(\t\032\206\001\n\022PhoneStatusServ" +
-      "ice\022W\n\005calls\030\001 \003(\0132H.com.andrerinas.open" +
-      "headunit.aap.protocol.proto.Service.Phon" +
-      "eStatus_Call\022\027\n\017signal_strength\030\002 \001(\r\032P\n" +
-      "\026VendorExtensionService\022\014\n\004name\030\001 \001(\t\022\032\n" +
-      "\022package_white_list\030\002 \003(\t\022\014\n\004data\030\003 \001(\014\032" +
-      "\034\n\032GenericNotificationService\032/\n\025WifiPro" +
-      "jectionService\022\026\n\016car_wifi_bssid\030\001 \001(\t\"d" +
-      "\n\021PhoneStatus_State\022\n\n\006InCall\020\001\022\n\n\006OnHol" +
-      "d\020\002\022\r\n\tHangingUp\020\003\022\014\n\010Incoming\020\004\022\t\n\005Mute" +
-      "d\020\005\022\017\n\013Conferenced\020\006\"B\n\027ServiceDiscovery" +
-      "Request\022\022\n\nphone_name\030\004 \002(\t\022\023\n\013phone_bra" +
-      "nd\030\005 \002(\t\"\313\005\n\030ServiceDiscoveryResponse\022I\n" +
-      "\010services\030\001 \003(\01327.com.andrerinas.openhea" +
-      "dunit.aap.protocol.proto.Service\022\014\n\004make" +
-      "\030\002 \002(\t\022\r\n\005model\030\003 \002(\t\022\014\n\004year\030\004 \002(\t\022\022\n\nv" +
-      "ehicle_id\030\005 \002(\t\022W\n\017driver_position\030\006 \002(\016" +
-      "2>.com.andrerinas.openheadunit.aap.proto" +
-      "col.proto.DriverPosition\022\026\n\016head_unit_ma" +
-      "ke\030\007 \002(\t\022\027\n\017head_unit_model\030\010 \002(\t\022 \n\030hea" +
-      "d_unit_software_build\030\t \002(\t\022\"\n\032head_unit" +
-      "_software_version\030\n \002(\t\022\'\n\037can_play_nati" +
-      "ve_media_during_vr\030\013 \002(\010\022\034\n\024hide_project" +
-      "ed_clock\030\014 \001(\010\022\035\n\025session_configuration\030" +
-      "\r \001(\005\022\024\n\014display_name\030\016 \001(\t\022\031\n\021probe_for" +
-      "_support\030\017 \001(\010\022i\n\030connection_configurati" +
-      "on\030\020 \001(\0132G.com.andrerinas.openheadunit.a" +
-      "ap.protocol.proto.ConnectionConfiguratio" +
-      "n\022S\n\rheadunit_info\030\021 \001(\0132<.com.andrerina" +
-      "s.openheadunit.aap.protocol.proto.HeadUn" +
-      "itInfo\"{\n\021PingConfiguration\022\022\n\ntimeout_m" +
-      "s\030\001 \001(\r\022\023\n\013interval_ms\030\002 \001(\r\022!\n\031high_lat" +
-      "ency_threshold_ms\030\003 \001(\r\022\032\n\022tracked_ping_" +
-      "count\030\004 \001(\r\"\322\001\n\030WirelessTcpConfiguration" +
-      "\022)\n\035socket_receive_buffer_size_kb\030\001 \001(\rB" +
-      "\002\030\001\022&\n\032socket_send_buffer_size_kb\030\002 \001(\rB" +
-      "\002\030\001\022\036\n\026socket_read_timeout_ms\030\003 \001(\r\022\"\n\032s" +
-      "ocket_receive_buffer_size\030\004 \001(\r\022\037\n\027socke" +
-      "t_send_buffer_size\030\005 \001(\r\"\346\001\n\027ConnectionC" +
-      "onfiguration\022]\n\022ping_configuration\030\001 \001(\013" +
-      "2A.com.andrerinas.openheadunit.aap.proto" +
-      "col.proto.PingConfiguration\022l\n\032wireless_" +
-      "tcp_configuration\030\002 \001(\0132H.com.andrerinas" +
-      ".openheadunit.aap.protocol.proto.Wireles" +
-      "sTcpConfiguration\"1\n\025VersionRequestOptio" +
-      "ns\022\030\n\020snapshot_version\030\001 \001(\003\"\203\001\n\026Version" +
-      "ResponseOptions\022i\n\030connection_configurat" +
-      "ion\030\001 \001(\0132G.com.andrerinas.openheadunit." +
-      "aap.protocol.proto.ConnectionConfigurati" +
-      "on\"b\n\026ServiceDiscoveryUpdate\022H\n\007service\030" +
-      "\001 \001(\01327.com.andrerinas.openheadunit.aap." +
-      "protocol.proto.Service\":\n\022ChannelOpenReq" +
-      "uest\022\020\n\010priority\030\001 \002(\021\022\022\n\nservice_id\030\002 \002" +
-      "(\005\"d\n\023ChannelOpenResponse\022M\n\006status\030\001 \002(" +
-      "\0162=.com.andrerinas.openheadunit.aap.prot" +
-      "ocol.proto.MessageStatus\"4\n\013PingRequest\022" +
-      "\021\n\ttimestamp\030\001 \002(\003\022\022\n\nbug_report\030\002 \001(\005\"!" +
-      "\n\014PingResponse\022\021\n\ttimestamp\030\001 \002(\003\"]\n\rBye" +
-      "ByeRequest\022L\n\006reason\030\001 \002(\0162<.com.andreri" +
-      "nas.openheadunit.aap.protocol.proto.ByeB" +
-      "yeReason\"\020\n\016ByeByeResponse\"\314\001\n\030VoiceSess" +
-      "ionNotification\022k\n\006status\030\001 \002(\0162[.com.an" +
-      "drerinas.openheadunit.aap.protocol.proto" +
-      ".VoiceSessionNotification.VoiceSessionSt" +
-      "atus\"C\n\022VoiceSessionStatus\022\026\n\022VOICE_STAT" +
-      "US_START\020\001\022\025\n\021VOICE_STATUS_STOP\020\002\"\200\002\n\035Au" +
-      "dioFocusRequestNotification\022t\n\007request\030\001" +
-      " \001(\0162c.com.andrerinas.openheadunit.aap.p" +
-      "rotocol.proto.AudioFocusRequestNotificat" +
-      "ion.AudioFocusRequestType\"i\n\025AudioFocusR" +
-      "equestType\022\010\n\004NONE\020\000\022\010\n\004GAIN\020\001\022\022\n\016GAIN_T" +
-      "RANSIENT\020\002\022\033\n\027GAIN_TRANSIENT_MAY_DUCK\020\003\022" +
-      "\013\n\007RELEASE\020\004\"\360\002\n\026AudioFocusNotification\022" +
-      "o\n\013focus_state\030\001 \002(\0162Z.com.andrerinas.op" +
-      "enheadunit.aap.protocol.proto.AudioFocus" +
-      "Notification.AudioFocusStateType\022\023\n\013unso" +
-      "licited\030\002 \001(\010\"\317\001\n\023AudioFocusStateType\022\016\n" +
-      "\nSTATE_GAIN\020\001\022\030\n\024STATE_GAIN_TRANSIENT\020\002\022" +
-      "\016\n\nSTATE_LOSS\020\003\022!\n\035STATE_LOSS_TRANSIENT_" +
-      "CAN_DUCK\020\004\022\030\n\024STATE_LOSS_TRANSIENT\020\005\022\031\n\025" +
-      "STATE_GAIN_MEDIA_ONLY\020\006\022&\n\"STATE_GAIN_TR" +
-      "ANSIENT_GUIDANCE_ONLY\020\007\"o\n\033NavFocusReque" +
-      "stNotification\022P\n\nfocus_type\030\001 \001(\0162<.com" +
+      "e_while_in_call\030\005 \001(\010\022\022\n\ndisplay_id\030\006 \001(" +
+      "\r\022Q\n\014display_type\030\007 \001(\0162;.com.andrerinas" +
+      ".openheadunit.aap.protocol.proto.Display" +
+      "Type\022\037\n\027initial_content_keycode\030\010 \001(\005\032\321\006" +
+      "\n\022VideoConfiguration\022\216\001\n\020codec_resolutio" +
+      "n\030\001 \002(\0162t.com.andrerinas.openheadunit.aa" +
+      "p.protocol.proto.Service.MediaSinkServic" +
+      "e.VideoConfiguration.VideoCodecResolutio" +
+      "nType\022\202\001\n\nframe_rate\030\002 \002(\0162n.com.andreri" +
+      "nas.openheadunit.aap.protocol.proto.Serv" +
+      "ice.MediaSinkService.VideoConfiguration." +
+      "VideoFrameRateType\022\024\n\014margin_width\030\003 \002(\r" +
+      "\022\025\n\rmargin_height\030\004 \002(\r\022\017\n\007density\030\005 \002(\r" +
+      "\022 \n\030decoder_additional_depth\030\006 \001(\r\022\030\n\020vi" +
+      "ewing_distance\030\007 \001(\r\022\035\n\025pixel_aspect_rat" +
+      "io_e4\030\010 \001(\r\022\024\n\014real_density\030\t \001(\r\022X\n\020vid" +
+      "eo_codec_type\030\n \001(\0162>.com.andrerinas.ope" +
+      "nheadunit.aap.protocol.proto.MediaCodecT" +
+      "ype\022K\n\tui_config\030\013 \001(\01328.com.andrerinas." +
+      "openheadunit.aap.protocol.proto.UiConfig" +
+      "\"\246\001\n\030VideoCodecResolutionType\022\014\n\010_800x48" +
+      "0\020\001\022\r\n\t_1280x720\020\002\022\016\n\n_1920x1080\020\003\022\016\n\n_2" +
+      "560x1440\020\004\022\016\n\n_3840x2160\020\005\022\r\n\t_720x1280\020" +
+      "\006\022\016\n\n_1080x1920\020\007\022\016\n\n_1440x2560\020\010\022\016\n\n_21" +
+      "60x3840\020\t\"&\n\022VideoFrameRateType\022\007\n\003_60\020\001" +
+      "\022\007\n\003_30\020\002\032\311\002\n\022InputSourceService\022\032\n\022keyc" +
+      "odes_supported\030\001 \003(\r\022k\n\013touchscreen\030\002 \001(" +
+      "\0132V.com.andrerinas.openheadunit.aap.prot" +
+      "ocol.proto.Service.InputSourceService.To" +
+      "uchConfig\022h\n\010touchpad\030\003 \001(\0132V.com.andrer" +
+      "inas.openheadunit.aap.protocol.proto.Ser" +
+      "vice.InputSourceService.TouchConfig\022\022\n\nd" +
+      "isplay_id\030\005 \001(\r\032,\n\013TouchConfig\022\r\n\005width\030" +
+      "\001 \002(\r\022\016\n\006height\030\002 \002(\r\032\335\001\n\022MediaSourceSer" +
+      "vice\022L\n\004type\030\001 \002(\0162>.com.andrerinas.open" +
+      "headunit.aap.protocol.proto.MediaCodecTy" +
+      "pe\022X\n\014audio_config\030\002 \002(\0132B.com.andrerina" +
+      "s.openheadunit.aap.protocol.proto.AudioC" +
+      "onfiguration\022\037\n\027available_while_in_call\030" +
+      "\003 \001(\010\032\222\001\n\020BluetoothService\022\023\n\013car_addres" +
+      "s\030\001 \002(\t\022i\n\031supported_pairing_methods\030\002 \003" +
+      "(\0162F.com.andrerinas.openheadunit.aap.pro" +
+      "tocol.proto.BluetoothPairingMethod\032\234\003\n\027N" +
+      "avigationStatusService\022\033\n\023minimum_interv" +
+      "al_ms\030\001 \002(\r\022i\n\004type\030\002 \002(\0162[.com.andrerin" +
+      "as.openheadunit.aap.protocol.proto.Servi" +
+      "ce.NavigationStatusService.ClusterType\022s" +
+      "\n\rimage_options\030\003 \001(\0132\\.com.andrerinas.o" +
+      "penheadunit.aap.protocol.proto.Service.N" +
+      "avigationStatusService.ImageOptions\032G\n\014I" +
+      "mageOptions\022\r\n\005width\030\001 \002(\005\022\016\n\006height\030\002 \002" +
+      "(\005\022\030\n\020colour_deth_bits\030\003 \002(\005\";\n\013ClusterT" +
+      "ype\022\030\n\024CustomImageSupported\020\001\022\022\n\016ImageCo" +
+      "desOnly\020\002\032\034\n\032MediaPlaybackStatusService\032" +
+      "\344\001\n\020PhoneStatus_Call\022X\n\005state\030\001 \001(\0162I.co" +
+      "m.andrerinas.openheadunit.aap.protocol.p" +
+      "roto.Service.PhoneStatus_State\022\035\n\025call_d" +
+      "uration_seconds\030\002 \001(\r\022\025\n\rcaller_number\030\003" +
+      " \001(\t\022\021\n\tcaller_id\030\004 \001(\t\022\032\n\022caller_number" +
+      "_type\030\005 \001(\t\022\021\n\tthumbnail\030\006 \001(\014\032=\n\021PhoneS" +
+      "tatus_Input\022\025\n\rcaller_number\030\001 \001(\t\022\021\n\tca" +
+      "ller_id\030\002 \001(\t\032\206\001\n\022PhoneStatusService\022W\n\005" +
+      "calls\030\001 \003(\0132H.com.andrerinas.openheaduni" +
+      "t.aap.protocol.proto.Service.PhoneStatus" +
+      "_Call\022\027\n\017signal_strength\030\002 \001(\r\032P\n\026Vendor" +
+      "ExtensionService\022\014\n\004name\030\001 \001(\t\022\032\n\022packag" +
+      "e_white_list\030\002 \003(\t\022\014\n\004data\030\003 \001(\014\032\034\n\032Gene" +
+      "ricNotificationService\032/\n\025WifiProjection" +
+      "Service\022\026\n\016car_wifi_bssid\030\001 \001(\t\"d\n\021Phone" +
+      "Status_State\022\n\n\006InCall\020\001\022\n\n\006OnHold\020\002\022\r\n\t" +
+      "HangingUp\020\003\022\014\n\010Incoming\020\004\022\t\n\005Muted\020\005\022\017\n\013" +
+      "Conferenced\020\006\"B\n\027ServiceDiscoveryRequest" +
+      "\022\022\n\nphone_name\030\004 \002(\t\022\023\n\013phone_brand\030\005 \002(" +
+      "\t\"\313\005\n\030ServiceDiscoveryResponse\022I\n\010servic" +
+      "es\030\001 \003(\01327.com.andrerinas.openheadunit.a" +
+      "ap.protocol.proto.Service\022\014\n\004make\030\002 \002(\t\022" +
+      "\r\n\005model\030\003 \002(\t\022\014\n\004year\030\004 \002(\t\022\022\n\nvehicle_" +
+      "id\030\005 \002(\t\022W\n\017driver_position\030\006 \002(\0162>.com." +
+      "andrerinas.openheadunit.aap.protocol.pro" +
+      "to.DriverPosition\022\026\n\016head_unit_make\030\007 \002(" +
+      "\t\022\027\n\017head_unit_model\030\010 \002(\t\022 \n\030head_unit_" +
+      "software_build\030\t \002(\t\022\"\n\032head_unit_softwa" +
+      "re_version\030\n \002(\t\022\'\n\037can_play_native_medi" +
+      "a_during_vr\030\013 \002(\010\022\034\n\024hide_projected_cloc" +
+      "k\030\014 \001(\010\022\035\n\025session_configuration\030\r \001(\005\022\024" +
+      "\n\014display_name\030\016 \001(\t\022\031\n\021probe_for_suppor" +
+      "t\030\017 \001(\010\022i\n\030connection_configuration\030\020 \001(" +
+      "\0132G.com.andrerinas.openheadunit.aap.prot" +
+      "ocol.proto.ConnectionConfiguration\022S\n\rhe" +
+      "adunit_info\030\021 \001(\0132<.com.andrerinas.openh" +
+      "eadunit.aap.protocol.proto.HeadUnitInfo\"" +
+      "{\n\021PingConfiguration\022\022\n\ntimeout_ms\030\001 \001(\r" +
+      "\022\023\n\013interval_ms\030\002 \001(\r\022!\n\031high_latency_th" +
+      "reshold_ms\030\003 \001(\r\022\032\n\022tracked_ping_count\030\004" +
+      " \001(\r\"x\n\027ConnectionConfiguration\022]\n\022ping_" +
+      "configuration\030\001 \001(\0132A.com.andrerinas.ope" +
+      "nheadunit.aap.protocol.proto.PingConfigu" +
+      "ration\"\027\n\025VersionRequestOptions\"\203\001\n\026Vers" +
+      "ionResponseOptions\022i\n\030connection_configu" +
+      "ration\030\001 \001(\0132G.com.andrerinas.openheadun" +
+      "it.aap.protocol.proto.ConnectionConfigur" +
+      "ation\"b\n\026ServiceDiscoveryUpdate\022H\n\007servi" +
+      "ce\030\001 \001(\01327.com.andrerinas.openheadunit.a" +
+      "ap.protocol.proto.Service\":\n\022ChannelOpen" +
+      "Request\022\020\n\010priority\030\001 \002(\021\022\022\n\nservice_id\030" +
+      "\002 \002(\005\"d\n\023ChannelOpenResponse\022M\n\006status\030\001" +
+      " \002(\0162=.com.andrerinas.openheadunit.aap.p" +
+      "rotocol.proto.MessageStatus\"4\n\013PingReque" +
+      "st\022\021\n\ttimestamp\030\001 \002(\003\022\022\n\nbug_report\030\002 \001(" +
+      "\005\"!\n\014PingResponse\022\021\n\ttimestamp\030\001 \002(\003\"]\n\r" +
+      "ByeByeRequest\022L\n\006reason\030\001 \002(\0162<.com.andr" +
+      "erinas.openheadunit.aap.protocol.proto.B" +
+      "yeByeReason\"\020\n\016ByeByeResponse\"\314\001\n\030VoiceS" +
+      "essionNotification\022k\n\006status\030\001 \002(\0162[.com" +
       ".andrerinas.openheadunit.aap.protocol.pr" +
-      "oto.NavFocusType\"h\n\024NavFocusNotification" +
-      "\022P\n\nfocus_type\030\001 \002(\0162<.com.andrerinas.op" +
-      "enheadunit.aap.protocol.proto.NavFocusTy" +
-      "pe\"f\n\031BatteryStatusNotification\022\025\n\rbatte" +
-      "ry_level\030\001 \002(\r\022\030\n\020time_remaining_s\030\002 \001(\r" +
-      "\022\030\n\020critical_battery\030\003 \001(\010\"9\n\017ConnectedD" +
-      "evice\022\023\n\013device_name\030\001 \001(\t\022\021\n\tdevice_id\030" +
-      "\002 \001(\005\"\240\001\n\023CarConnectedDevices\022Z\n\021connect" +
-      "ed_devices\030\001 \003(\0132?.com.andrerinas.openhe" +
-      "adunit.aap.protocol.proto.ConnectedDevic" +
-      "e\022\023\n\013unsolicited\030\002 \001(\010\022\030\n\nfinal_list\030\003 \001" +
-      "(\010:\004true\"\367\004\n\022UserSwitchResponse\022c\n\006statu" +
-      "s\030\001 \001(\0162S.com.andrerinas.openheadunit.aa" +
-      "p.protocol.proto.UserSwitchResponse.User" +
-      "SwitchStatus\022X\n\017selected_device\030\002 \001(\0132?." +
+      "oto.VoiceSessionNotification.VoiceSessio" +
+      "nStatus\"C\n\022VoiceSessionStatus\022\026\n\022VOICE_S" +
+      "TATUS_START\020\001\022\025\n\021VOICE_STATUS_STOP\020\002\"\200\002\n" +
+      "\035AudioFocusRequestNotification\022t\n\007reques" +
+      "t\030\001 \001(\0162c.com.andrerinas.openheadunit.aa" +
+      "p.protocol.proto.AudioFocusRequestNotifi" +
+      "cation.AudioFocusRequestType\"i\n\025AudioFoc" +
+      "usRequestType\022\010\n\004NONE\020\000\022\010\n\004GAIN\020\001\022\022\n\016GAI" +
+      "N_TRANSIENT\020\002\022\033\n\027GAIN_TRANSIENT_MAY_DUCK" +
+      "\020\003\022\013\n\007RELEASE\020\004\"\360\002\n\026AudioFocusNotificati" +
+      "on\022o\n\013focus_state\030\001 \002(\0162Z.com.andrerinas" +
+      ".openheadunit.aap.protocol.proto.AudioFo" +
+      "cusNotification.AudioFocusStateType\022\023\n\013u" +
+      "nsolicited\030\002 \001(\010\"\317\001\n\023AudioFocusStateType" +
+      "\022\016\n\nSTATE_GAIN\020\001\022\030\n\024STATE_GAIN_TRANSIENT" +
+      "\020\002\022\016\n\nSTATE_LOSS\020\003\022!\n\035STATE_LOSS_TRANSIE" +
+      "NT_CAN_DUCK\020\004\022\030\n\024STATE_LOSS_TRANSIENT\020\005\022" +
+      "\031\n\025STATE_GAIN_MEDIA_ONLY\020\006\022&\n\"STATE_GAIN" +
+      "_TRANSIENT_GUIDANCE_ONLY\020\007\"o\n\033NavFocusRe" +
+      "questNotification\022P\n\nfocus_type\030\001 \001(\0162<." +
       "com.andrerinas.openheadunit.aap.protocol" +
-      ".proto.ConnectedDevice\"\241\003\n\020UserSwitchSta" +
-      "tus\022\"\n\025ERROR_REQUEST_TIMEOUT\020\367\377\377\377\377\377\377\377\377\001\022" +
-      "\"\n\025ERROR_INVALID_REQUEST\020\370\377\377\377\377\377\377\377\377\001\022\036\n\021E" +
-      "RROR_HU_INTERNAL\020\371\377\377\377\377\377\377\377\377\001\022/\n\"ERROR_MUL" +
-      "TIPLE_USER_SWITCH_REQUEST\020\372\377\377\377\377\377\377\377\377\001\022/\n\"" +
-      "ERROR_PHONE_UNABLE_TO_CONNECT_WIFI\020\373\377\377\377\377" +
-      "\377\377\377\377\001\0226\n)ERROR_INCOMPATIBLE_PHONE_PROTOC" +
-      "OL_VERSION\020\374\377\377\377\377\377\377\377\377\001\022(\n\033ERROR_BT_CLOSED" +
-      "_AFTER_START\020\375\377\377\377\377\377\377\377\377\001\022)\n\034ERROR_BT_CLOS" +
-      "ED_BEFORE_START\020\376\377\377\377\377\377\377\377\377\001\022\'\n\032ERROR_NO_R" +
-      "FCOMM_CONNECTION\020\377\377\377\377\377\377\377\377\377\001\022\r\n\tSTATUS_OK" +
-      "\020\000\"0\n\026CallAvailabilityStatus\022\026\n\016call_ava" +
-      "ilable\030\001 \001(\010*\255\007\n\016ControlMsgType\022\033\n\027MESSA" +
-      "GE_VERSION_REQUEST\020\001\022\034\n\030MESSAGE_VERSION_" +
-      "RESPONSE\020\002\022\034\n\030MESSAGE_ENCAPSULATED_SSL\020\003" +
-      "\022\031\n\025MESSAGE_AUTH_COMPLETE\020\004\022%\n!MESSAGE_S" +
-      "ERVICE_DISCOVERY_REQUEST\020\005\022&\n\"MESSAGE_SE" +
-      "RVICE_DISCOVERY_RESPONSE\020\006\022 \n\034MESSAGE_CH" +
-      "ANNEL_OPEN_REQUEST\020\007\022!\n\035MESSAGE_CHANNEL_" +
-      "OPEN_RESPONSE\020\010\022&\n\"MESSAGE_CHANNEL_CLOSE" +
-      "_NOTIFICATION\020\t\022\030\n\024MESSAGE_PING_REQUEST\020" +
-      "\013\022\031\n\025MESSAGE_PING_RESPONSE\020\014\022\035\n\031MESSAGE_" +
-      "NAV_FOCUS_REQUEST\020\r\022\"\n\036MESSAGE_NAV_FOCUS" +
-      "_NOTIFICATION\020\016\022\032\n\026MESSAGE_BYEBYE_REQUES" +
-      "T\020\017\022\033\n\027MESSAGE_BYEBYE_RESPONSE\020\020\022&\n\"MESS" +
-      "AGE_VOICE_SESSION_NOTIFICATION\020\021\022\037\n\033MESS" +
-      "AGE_AUDIO_FOCUS_REQUEST\020\022\022$\n MESSAGE_AUD" +
-      "IO_FOCUS_NOTIFICATION\020\023\022)\n%MESSAGE_CAR_C" +
-      "ONNECTED_DEVICES_REQUEST\020\024\022*\n&MESSAGE_CA" +
-      "R_CONNECTED_DEVICES_RESPONSE\020\025\022\037\n\033MESSAG" +
-      "E_USER_SWITCH_REQUEST\020\026\022\'\n#MESSAGE_BATTE" +
-      "RY_STATUS_NOTIFICATION\020\027\022$\n MESSAGE_CALL" +
-      "_AVAILABILITY_STATUS\020\030\022 \n\034MESSAGE_USER_S" +
-      "WITCH_RESPONSE\020\031\022$\n MESSAGE_SERVICE_DISC" +
-      "OVERY_UPDATE\020\032\022\037\n\032MESSAGE_UNEXPECTED_MES" +
-      "SAGE\020\377\001\022\033\n\025MESSAGE_FRAMING_ERROR\020\377\377\003*\311\001\n" +
-      "\026BluetoothPairingMethod\022*\n\035BLUETOOTH_PAI" +
-      "RING_UNAVAILABLE\020\377\377\377\377\377\377\377\377\377\001\022\031\n\025BLUETOOTH" +
-      "_PAIRING_OOB\020\001\022(\n$BLUETOOTH_PAIRING_NUME" +
-      "RIC_COMPARISON\020\002\022#\n\037BLUETOOTH_PAIRING_PA" +
-      "SSKEY_ENTRY\020\003\022\031\n\025BLUETOOTH_PAIRING_PIN\020\004" +
-      "*z\n\014ByeByeReason\022\022\n\016USER_SELECTION\020\001\022\021\n\r" +
-      "DEVICE_SWITCH\020\002\022\021\n\rNOT_SUPPORTED\020\003\022\033\n\027NO" +
-      "T_CURRENTLY_SUPPORTED\020\004\022\023\n\017PROBE_SUPPORT" +
-      "ED\020\005*~\n\016DriverPosition\022\030\n\024DRIVER_POSITIO" +
-      "N_LEFT\020\000\022\031\n\025DRIVER_POSITION_RIGHT\020\001\022\032\n\026D" +
-      "RIVER_POSITION_CENTER\020\002\022\033\n\027DRIVER_POSITI" +
-      "ON_UNKNOWN\020\003*=\n\014NavFocusType\022\024\n\020NAV_FOCU" +
-      "S_NATIVE\020\001\022\027\n\023NAV_FOCUS_PROJECTED\020\002B\tB\007C" +
-      "ontrol"
+      ".proto.NavFocusType\"h\n\024NavFocusNotificat" +
+      "ion\022P\n\nfocus_type\030\001 \002(\0162<.com.andrerinas" +
+      ".openheadunit.aap.protocol.proto.NavFocu" +
+      "sType\"f\n\031BatteryStatusNotification\022\025\n\rba" +
+      "ttery_level\030\001 \002(\r\022\030\n\020time_remaining_s\030\002 " +
+      "\001(\r\022\030\n\020critical_battery\030\003 \001(\010\"9\n\017Connect" +
+      "edDevice\022\023\n\013device_name\030\001 \001(\t\022\021\n\tdevice_" +
+      "id\030\002 \001(\005\"\240\001\n\023CarConnectedDevices\022Z\n\021conn" +
+      "ected_devices\030\001 \003(\0132?.com.andrerinas.ope" +
+      "nheadunit.aap.protocol.proto.ConnectedDe" +
+      "vice\022\023\n\013unsolicited\030\002 \001(\010\022\030\n\nfinal_list\030" +
+      "\003 \001(\010:\004true\"\367\004\n\022UserSwitchResponse\022c\n\006st" +
+      "atus\030\001 \001(\0162S.com.andrerinas.openheadunit" +
+      ".aap.protocol.proto.UserSwitchResponse.U" +
+      "serSwitchStatus\022X\n\017selected_device\030\002 \001(\013" +
+      "2?.com.andrerinas.openheadunit.aap.proto" +
+      "col.proto.ConnectedDevice\"\241\003\n\020UserSwitch" +
+      "Status\022\"\n\025ERROR_REQUEST_TIMEOUT\020\367\377\377\377\377\377\377\377" +
+      "\377\001\022\"\n\025ERROR_INVALID_REQUEST\020\370\377\377\377\377\377\377\377\377\001\022\036" +
+      "\n\021ERROR_HU_INTERNAL\020\371\377\377\377\377\377\377\377\377\001\022/\n\"ERROR_" +
+      "MULTIPLE_USER_SWITCH_REQUEST\020\372\377\377\377\377\377\377\377\377\001\022" +
+      "/\n\"ERROR_PHONE_UNABLE_TO_CONNECT_WIFI\020\373\377" +
+      "\377\377\377\377\377\377\377\001\0226\n)ERROR_INCOMPATIBLE_PHONE_PRO" +
+      "TOCOL_VERSION\020\374\377\377\377\377\377\377\377\377\001\022(\n\033ERROR_BT_CLO" +
+      "SED_AFTER_START\020\375\377\377\377\377\377\377\377\377\001\022)\n\034ERROR_BT_C" +
+      "LOSED_BEFORE_START\020\376\377\377\377\377\377\377\377\377\001\022\'\n\032ERROR_N" +
+      "O_RFCOMM_CONNECTION\020\377\377\377\377\377\377\377\377\377\001\022\r\n\tSTATUS" +
+      "_OK\020\000\"0\n\026CallAvailabilityStatus\022\026\n\016call_" +
+      "available\030\001 \001(\010*\255\007\n\016ControlMsgType\022\033\n\027ME" +
+      "SSAGE_VERSION_REQUEST\020\001\022\034\n\030MESSAGE_VERSI" +
+      "ON_RESPONSE\020\002\022\034\n\030MESSAGE_ENCAPSULATED_SS" +
+      "L\020\003\022\031\n\025MESSAGE_AUTH_COMPLETE\020\004\022%\n!MESSAG" +
+      "E_SERVICE_DISCOVERY_REQUEST\020\005\022&\n\"MESSAGE" +
+      "_SERVICE_DISCOVERY_RESPONSE\020\006\022 \n\034MESSAGE" +
+      "_CHANNEL_OPEN_REQUEST\020\007\022!\n\035MESSAGE_CHANN" +
+      "EL_OPEN_RESPONSE\020\010\022&\n\"MESSAGE_CHANNEL_CL" +
+      "OSE_NOTIFICATION\020\t\022\030\n\024MESSAGE_PING_REQUE" +
+      "ST\020\013\022\031\n\025MESSAGE_PING_RESPONSE\020\014\022\035\n\031MESSA" +
+      "GE_NAV_FOCUS_REQUEST\020\r\022\"\n\036MESSAGE_NAV_FO" +
+      "CUS_NOTIFICATION\020\016\022\032\n\026MESSAGE_BYEBYE_REQ" +
+      "UEST\020\017\022\033\n\027MESSAGE_BYEBYE_RESPONSE\020\020\022&\n\"M" +
+      "ESSAGE_VOICE_SESSION_NOTIFICATION\020\021\022\037\n\033M" +
+      "ESSAGE_AUDIO_FOCUS_REQUEST\020\022\022$\n MESSAGE_" +
+      "AUDIO_FOCUS_NOTIFICATION\020\023\022)\n%MESSAGE_CA" +
+      "R_CONNECTED_DEVICES_REQUEST\020\024\022*\n&MESSAGE" +
+      "_CAR_CONNECTED_DEVICES_RESPONSE\020\025\022\037\n\033MES" +
+      "SAGE_USER_SWITCH_REQUEST\020\026\022\'\n#MESSAGE_BA" +
+      "TTERY_STATUS_NOTIFICATION\020\027\022$\n MESSAGE_C" +
+      "ALL_AVAILABILITY_STATUS\020\030\022 \n\034MESSAGE_USE" +
+      "R_SWITCH_RESPONSE\020\031\022$\n MESSAGE_SERVICE_D" +
+      "ISCOVERY_UPDATE\020\032\022\037\n\032MESSAGE_UNEXPECTED_" +
+      "MESSAGE\020\377\001\022\033\n\025MESSAGE_FRAMING_ERROR\020\377\377\003*" +
+      "\311\001\n\026BluetoothPairingMethod\022*\n\035BLUETOOTH_" +
+      "PAIRING_UNAVAILABLE\020\377\377\377\377\377\377\377\377\377\001\022\031\n\025BLUETO" +
+      "OTH_PAIRING_OOB\020\001\022(\n$BLUETOOTH_PAIRING_N" +
+      "UMERIC_COMPARISON\020\002\022#\n\037BLUETOOTH_PAIRING" +
+      "_PASSKEY_ENTRY\020\003\022\031\n\025BLUETOOTH_PAIRING_PI" +
+      "N\020\004*z\n\014ByeByeReason\022\022\n\016USER_SELECTION\020\001\022" +
+      "\021\n\rDEVICE_SWITCH\020\002\022\021\n\rNOT_SUPPORTED\020\003\022\033\n" +
+      "\027NOT_CURRENTLY_SUPPORTED\020\004\022\023\n\017PROBE_SUPP" +
+      "ORTED\020\005*~\n\016DriverPosition\022\030\n\024DRIVER_POSI" +
+      "TION_LEFT\020\000\022\031\n\025DRIVER_POSITION_RIGHT\020\001\022\032" +
+      "\n\026DRIVER_POSITION_CENTER\020\002\022\033\n\027DRIVER_POS" +
+      "ITION_UNKNOWN\020\003*Z\n\013DisplayType\022\025\n\021DISPLA" +
+      "Y_TYPE_MAIN\020\000\022\030\n\024DISPLAY_TYPE_CLUSTER\020\001\022" +
+      "\032\n\026DISPLAY_TYPE_AUXILIARY\020\002*=\n\014NavFocusT" +
+      "ype\022\024\n\020NAV_FOCUS_NATIVE\020\001\022\027\n\023NAV_FOCUS_P" +
+      "ROJECTED\020\002B\tB\007Control"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -37691,19 +37234,19 @@ public final class Control {
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_MediaSinkService_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_MediaSinkService_descriptor,
-        new java.lang.String[] { "AvailableType", "AudioType", "AudioConfigs", "VideoConfigs", "AvailableWhileInCall", });
+        new java.lang.String[] { "AvailableType", "AudioType", "AudioConfigs", "VideoConfigs", "AvailableWhileInCall", "DisplayId", "DisplayType", "InitialContentKeycode", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_MediaSinkService_VideoConfiguration_descriptor =
       internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_MediaSinkService_descriptor.getNestedTypes().get(0);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_MediaSinkService_VideoConfiguration_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_MediaSinkService_VideoConfiguration_descriptor,
-        new java.lang.String[] { "CodecResolution", "FrameRate", "MarginWidth", "MarginHeight", "Density", "DecoderAdditionalDepth", "ViewingDistance", "PixelAspectRatioE4", "RealDensity", "VideoCodecType", });
+        new java.lang.String[] { "CodecResolution", "FrameRate", "MarginWidth", "MarginHeight", "Density", "DecoderAdditionalDepth", "ViewingDistance", "PixelAspectRatioE4", "RealDensity", "VideoCodecType", "UiConfig", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_InputSourceService_descriptor =
       internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_descriptor.getNestedTypes().get(2);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_InputSourceService_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_InputSourceService_descriptor,
-        new java.lang.String[] { "KeycodesSupported", "Touchscreen", "Touchpad", });
+        new java.lang.String[] { "KeycodesSupported", "Touchscreen", "Touchpad", "DisplayId", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_InputSourceService_TouchConfig_descriptor =
       internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_InputSourceService_descriptor.getNestedTypes().get(0);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_Service_InputSourceService_TouchConfig_fieldAccessorTable = new
@@ -37794,128 +37337,122 @@ public final class Control {
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_PingConfiguration_descriptor,
         new java.lang.String[] { "TimeoutMs", "IntervalMs", "HighLatencyThresholdMs", "TrackedPingCount", });
-    internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_descriptor =
-      getDescriptor().getMessageTypes().get(4);
-    internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_fieldAccessorTable = new
-      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-        internal_static_com_andrerinas_openheadunit_aap_protocol_proto_WirelessTcpConfiguration_descriptor,
-        new java.lang.String[] { "SocketReceiveBufferSizeKb", "SocketSendBufferSizeKb", "SocketReadTimeoutMs", "SocketReceiveBufferSize", "SocketSendBufferSize", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ConnectionConfiguration_descriptor =
-      getDescriptor().getMessageTypes().get(5);
+      getDescriptor().getMessageTypes().get(4);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ConnectionConfiguration_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ConnectionConfiguration_descriptor,
-        new java.lang.String[] { "PingConfiguration", "WirelessTcpConfiguration", });
+        new java.lang.String[] { "PingConfiguration", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_VersionRequestOptions_descriptor =
-      getDescriptor().getMessageTypes().get(6);
+      getDescriptor().getMessageTypes().get(5);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_VersionRequestOptions_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_VersionRequestOptions_descriptor,
-        new java.lang.String[] { "SnapshotVersion", });
+        new java.lang.String[] { });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_VersionResponseOptions_descriptor =
-      getDescriptor().getMessageTypes().get(7);
+      getDescriptor().getMessageTypes().get(6);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_VersionResponseOptions_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_VersionResponseOptions_descriptor,
         new java.lang.String[] { "ConnectionConfiguration", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ServiceDiscoveryUpdate_descriptor =
-      getDescriptor().getMessageTypes().get(8);
+      getDescriptor().getMessageTypes().get(7);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ServiceDiscoveryUpdate_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ServiceDiscoveryUpdate_descriptor,
         new java.lang.String[] { "Service", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ChannelOpenRequest_descriptor =
-      getDescriptor().getMessageTypes().get(9);
+      getDescriptor().getMessageTypes().get(8);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ChannelOpenRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ChannelOpenRequest_descriptor,
         new java.lang.String[] { "Priority", "ServiceId", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ChannelOpenResponse_descriptor =
-      getDescriptor().getMessageTypes().get(10);
+      getDescriptor().getMessageTypes().get(9);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ChannelOpenResponse_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ChannelOpenResponse_descriptor,
         new java.lang.String[] { "Status", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_PingRequest_descriptor =
-      getDescriptor().getMessageTypes().get(11);
+      getDescriptor().getMessageTypes().get(10);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_PingRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_PingRequest_descriptor,
         new java.lang.String[] { "Timestamp", "BugReport", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_PingResponse_descriptor =
-      getDescriptor().getMessageTypes().get(12);
+      getDescriptor().getMessageTypes().get(11);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_PingResponse_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_PingResponse_descriptor,
         new java.lang.String[] { "Timestamp", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ByeByeRequest_descriptor =
-      getDescriptor().getMessageTypes().get(13);
+      getDescriptor().getMessageTypes().get(12);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ByeByeRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ByeByeRequest_descriptor,
         new java.lang.String[] { "Reason", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ByeByeResponse_descriptor =
-      getDescriptor().getMessageTypes().get(14);
+      getDescriptor().getMessageTypes().get(13);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ByeByeResponse_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ByeByeResponse_descriptor,
         new java.lang.String[] { });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_VoiceSessionNotification_descriptor =
-      getDescriptor().getMessageTypes().get(15);
+      getDescriptor().getMessageTypes().get(14);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_VoiceSessionNotification_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_VoiceSessionNotification_descriptor,
         new java.lang.String[] { "Status", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_AudioFocusRequestNotification_descriptor =
-      getDescriptor().getMessageTypes().get(16);
+      getDescriptor().getMessageTypes().get(15);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_AudioFocusRequestNotification_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_AudioFocusRequestNotification_descriptor,
         new java.lang.String[] { "Request", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_AudioFocusNotification_descriptor =
-      getDescriptor().getMessageTypes().get(17);
+      getDescriptor().getMessageTypes().get(16);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_AudioFocusNotification_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_AudioFocusNotification_descriptor,
         new java.lang.String[] { "FocusState", "Unsolicited", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_NavFocusRequestNotification_descriptor =
-      getDescriptor().getMessageTypes().get(18);
+      getDescriptor().getMessageTypes().get(17);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_NavFocusRequestNotification_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_NavFocusRequestNotification_descriptor,
         new java.lang.String[] { "FocusType", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_NavFocusNotification_descriptor =
-      getDescriptor().getMessageTypes().get(19);
+      getDescriptor().getMessageTypes().get(18);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_NavFocusNotification_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_NavFocusNotification_descriptor,
         new java.lang.String[] { "FocusType", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_BatteryStatusNotification_descriptor =
-      getDescriptor().getMessageTypes().get(20);
+      getDescriptor().getMessageTypes().get(19);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_BatteryStatusNotification_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_BatteryStatusNotification_descriptor,
         new java.lang.String[] { "BatteryLevel", "TimeRemainingS", "CriticalBattery", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ConnectedDevice_descriptor =
-      getDescriptor().getMessageTypes().get(21);
+      getDescriptor().getMessageTypes().get(20);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ConnectedDevice_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_ConnectedDevice_descriptor,
         new java.lang.String[] { "DeviceName", "DeviceId", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_CarConnectedDevices_descriptor =
-      getDescriptor().getMessageTypes().get(22);
+      getDescriptor().getMessageTypes().get(21);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_CarConnectedDevices_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_CarConnectedDevices_descriptor,
         new java.lang.String[] { "ConnectedDevices", "Unsolicited", "FinalList", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_UserSwitchResponse_descriptor =
-      getDescriptor().getMessageTypes().get(23);
+      getDescriptor().getMessageTypes().get(22);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_UserSwitchResponse_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_UserSwitchResponse_descriptor,
         new java.lang.String[] { "Status", "SelectedDevice", });
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_CallAvailabilityStatus_descriptor =
-      getDescriptor().getMessageTypes().get(24);
+      getDescriptor().getMessageTypes().get(23);
     internal_static_com_andrerinas_openheadunit_aap_protocol_proto_CallAvailabilityStatus_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_andrerinas_openheadunit_aap_protocol_proto_CallAvailabilityStatus_descriptor,

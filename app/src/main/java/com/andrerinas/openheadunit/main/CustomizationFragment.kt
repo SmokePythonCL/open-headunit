@@ -52,6 +52,7 @@ import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.ColorUtils
 import com.andrerinas.openheadunit.utils.HomeUiHelper
 import com.andrerinas.openheadunit.utils.PickImageContract
+import com.andrerinas.openheadunit.utils.SystemBarColorPolicy
 import com.andrerinas.openheadunit.utils.Settings
 import com.andrerinas.openheadunit.utils.ToastUtils
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +93,16 @@ class CustomizationFragment : Fragment() {
     private var rowColorSelfMode: View? = null
     private var rowColorUsb: View? = null
     private var rowColorWifi: View? = null
+
+    private var rowBarColorLight: View? = null
+    private var rowBarColorNight: View? = null
+    private var indicatorBarColorLight: View? = null
+    private var indicatorBarColorNight: View? = null
+    private var txtBarColorLight: TextView? = null
+    private var txtBarColorNight: TextView? = null
+    private var txtBarColorLightTitle: TextView? = null
+    private var toggleGroupBarColorMode: MaterialButtonToggleGroup? = null
+    private var isInternalBarModeChange = false
     private var switchAutoMonochromeNight: SwitchMaterial? = null
     private var switchShowFavoriteApps: SwitchMaterial? = null
     private var switchShowWidgets: SwitchMaterial? = null
@@ -229,6 +240,31 @@ class CustomizationFragment : Fragment() {
         rowColorSelfMode = view.findViewById(R.id.row_color_self_mode)
         rowColorUsb = view.findViewById(R.id.row_color_usb)
         rowColorWifi = view.findViewById(R.id.row_color_wifi)
+        rowBarColorLight = view.findViewById(R.id.row_bar_color_light)
+        rowBarColorNight = view.findViewById(R.id.row_bar_color_night)
+        indicatorBarColorLight = view.findViewById(R.id.indicator_bar_color_light)
+        indicatorBarColorNight = view.findViewById(R.id.indicator_bar_color_night)
+        txtBarColorLight = view.findViewById(R.id.txt_bar_color_light)
+        txtBarColorNight = view.findViewById(R.id.txt_bar_color_night)
+        toggleGroupBarColorMode = view.findViewById(R.id.toggle_group_bar_color_mode)
+        txtBarColorLightTitle = view.findViewById(R.id.txt_bar_color_light_title)
+        toggleGroupBarColorMode?.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isInternalBarModeChange || !isChecked) return@addOnButtonCheckedListener
+            val mode = when (checkedId) {
+                R.id.btn_bar_color_single -> SystemBarColorPolicy.Mode.SINGLE
+                R.id.btn_bar_color_per_theme -> SystemBarColorPolicy.Mode.PER_THEME
+                else -> SystemBarColorPolicy.Mode.DEFAULT
+            }
+            settings.systemBarColorMode = mode
+            notifyMainActivityBackgroundChanged()
+            refreshUI()
+            // Nothing to show yet: ask for the color, as the custom image does.
+            if (mode == SystemBarColorPolicy.Mode.SINGLE && settings.systemBarColor == 0) {
+                showBarColorDialog(night = false)
+            }
+        }
+        rowBarColorLight?.setOnClickListener { showBarColorDialog(night = false) }
+        rowBarColorNight?.setOnClickListener { showBarColorDialog(night = true) }
         switchAutoMonochromeNight = view.findViewById(R.id.switch_auto_monochrome_night)
         switchShowFavoriteApps = view.findViewById(R.id.switch_show_favorite_apps)
         switchShowWidgets = view.findViewById(R.id.switch_show_widgets)
@@ -821,6 +857,25 @@ class CustomizationFragment : Fragment() {
 
         switchAutoMonochromeNight?.isChecked = settings.autoMonochromeButtonsAtNight
 
+        val barMode = settings.systemBarColorMode
+        isInternalBarModeChange = true
+        toggleGroupBarColorMode?.check(
+            when (barMode) {
+                SystemBarColorPolicy.Mode.DEFAULT -> R.id.btn_bar_color_default
+                SystemBarColorPolicy.Mode.SINGLE -> R.id.btn_bar_color_single
+                SystemBarColorPolicy.Mode.PER_THEME -> R.id.btn_bar_color_per_theme
+            }
+        )
+        isInternalBarModeChange = false
+        // One color shows a single row; the light and the dark theme show one row each.
+        rowBarColorLight?.visibility = if (barMode == SystemBarColorPolicy.Mode.DEFAULT) View.GONE else View.VISIBLE
+        rowBarColorNight?.visibility = if (barMode == SystemBarColorPolicy.Mode.PER_THEME) View.VISIBLE else View.GONE
+        txtBarColorLightTitle?.setText(
+            if (barMode == SystemBarColorPolicy.Mode.SINGLE) R.string.bar_color_single_title else R.string.bar_color_light_title
+        )
+        showBarColor(ctx, settings.systemBarColor, indicatorBarColorLight, txtBarColorLight)
+        showBarColor(ctx, settings.systemBarColorNight, indicatorBarColorNight, txtBarColorNight)
+
         val showsSelf = settings.showsSelf()
         val showsUsb = settings.showsUsb()
         val showsWifi = settings.showsWifi()
@@ -994,6 +1049,115 @@ class CustomizationFragment : Fragment() {
                 hexEditText.removeTextChangedListener(textWatcher)
                 val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
                 imm?.hideSoftInputFromWindow(hexEditText.windowToken, 0)
+            }
+            .show()
+    }
+
+    /**
+     * RGB sliders, a number field per channel and a #RRGGBB field, all kept in step. Every change
+     * shows at once on the window and the system panels; cancelling or dismissing puts the saved
+     * look back.
+     */
+    private fun showBarColor(ctx: Context, color: Int, indicator: View?, text: TextView?) {
+        indicator?.background = GradientDrawable().apply {
+            setColor(if (color != 0) color else Color.parseColor("#296ddb"))
+            cornerRadius = 12f * ctx.resources.displayMetrics.density
+        }
+        text?.text = if (color != 0) {
+            String.format("#%06X", 0xFFFFFF and color)
+        } else {
+            getString(R.string.bg_color_summary)
+        }
+    }
+
+    private fun showBarColorDialog(night: Boolean) {
+        val ctx = context ?: return
+        val host = activity as? BaseActivity
+        val view = layoutInflater.inflate(R.layout.dialog_background_color, null)
+        view.findViewById<TextView>(R.id.bgc_title).setText(
+            when {
+                night -> R.string.bar_color_night_title
+                settings.systemBarColorMode == SystemBarColorPolicy.Mode.SINGLE -> R.string.bar_color_single_title
+                else -> R.string.bar_color_light_title
+            }
+        )
+        val preview = view.findViewById<View>(R.id.bgc_preview)
+        val sliders = listOf(R.id.bgc_slider_r, R.id.bgc_slider_g, R.id.bgc_slider_b)
+            .map { view.findViewById<com.google.android.material.slider.Slider>(it) }
+        val fields = listOf(R.id.bgc_value_r, R.id.bgc_value_g, R.id.bgc_value_b)
+            .map { view.findViewById<android.widget.EditText>(it) }
+        val hex = view.findViewById<TextInputEditText>(R.id.bgc_hex)
+
+        val saved = if (night) settings.systemBarColorNight else settings.systemBarColor
+        var color = if (saved != 0) saved else Color.parseColor("#999999")
+        var syncing = false
+        var committed = false
+
+        fun show(newColor: Int, skip: View?) {
+            color = 0xFF000000.toInt() or (newColor and 0xFFFFFF)
+            syncing = true
+            val channels = intArrayOf(Color.red(color), Color.green(color), Color.blue(color))
+            for (i in 0..2) {
+                sliders[i].value = channels[i].toFloat()
+                if (fields[i] !== skip) {
+                    fields[i].setText(channels[i].toString())
+                    fields[i].setSelection(fields[i].text.length)
+                }
+            }
+            if (hex !== skip) hex.setText(String.format("#%06X", 0xFFFFFF and color))
+            syncing = false
+            preview.setBackgroundColor(color)
+            host?.previewSystemBarColor(color)
+        }
+
+        for (i in 0..2) {
+            sliders[i].addOnChangeListener { _, value, fromUser ->
+                if (!fromUser || syncing) return@addOnChangeListener
+                val rgb = intArrayOf(Color.red(color), Color.green(color), Color.blue(color))
+                rgb[i] = value.toInt()
+                show(Color.rgb(rgb[0], rgb[1], rgb[2]), null)
+            }
+            fields[i].doOnTextChanged { text, _, _, _ ->
+                if (syncing) return@doOnTextChanged
+                val value = text?.toString()?.toIntOrNull() ?: return@doOnTextChanged
+                val rgb = intArrayOf(Color.red(color), Color.green(color), Color.blue(color))
+                rgb[i] = value.coerceIn(0, 255)
+                // The field being typed in is left alone, so a half-typed number is not rewritten.
+                show(Color.rgb(rgb[0], rgb[1], rgb[2]), fields[i])
+            }
+        }
+        hex.doOnTextChanged { text, _, _, _ ->
+            if (syncing) return@doOnTextChanged
+            val input = text?.toString()?.trim().orEmpty().removePrefix("#")
+            if (input.length == 6) {
+                val parsed = input.toIntOrNull(16) ?: return@doOnTextChanged
+                show(parsed, hex)
+            }
+        }
+
+        show(color, null)
+        // The first show() only filled the dialog: nothing is previewed until the user changes it.
+        if (saved == 0) host?.previewSystemBarColor(0)
+
+        MaterialAlertDialogBuilder(ctx)
+            .setView(view)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                committed = true
+                if (night) settings.systemBarColorNight = color else settings.systemBarColor = color
+                notifyMainActivityBackgroundChanged()
+                refreshUI()
+            }
+            .setNeutralButton(R.string.bg_color_default_value) { _, _ ->
+                committed = true
+                if (night) settings.systemBarColorNight = 0 else settings.systemBarColor = 0
+                notifyMainActivityBackgroundChanged()
+                refreshUI()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .setOnDismissListener {
+                if (!committed) notifyMainActivityBackgroundChanged()
+                val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                imm?.hideSoftInputFromWindow(hex.windowToken, 0)
             }
             .show()
     }

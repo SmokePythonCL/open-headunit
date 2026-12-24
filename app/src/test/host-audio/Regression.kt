@@ -43,10 +43,12 @@ fun main() {
     aacProgressOwnershipRegression(csdReplacement = false)
     handoffRetirementBeforePublicationRegression()
     drainedProtocolReleaseRegression()
+    drainPollRegression()
     protocolFocusHandoffClosureRegression()
     protocolPlaybackFocusRegression()
     staticSessionFocusRegression()
     protocolFocusIdentityRegression()
+    externalFocusLossRegression()
     throwingSessionClosureRegression()
     protocolSessionClosureRegression()
     delayedSetupRegression(true)
@@ -565,7 +567,7 @@ private fun focusPostingRegression() {
     val transport = Thread({
         audio.postProtocolFocusChange(3, 1, listener)
         transportFinished.countDown() // next transport dispatch can execute before Binder returns
-    }, "AapTransport:Handler::Poll")
+    }, "Aap::Poll")
     transport.start()
     check(transportFinished.await(1, TimeUnit.SECONDS))
     val main = Thread({ handler.runAll() }, "focus-main")
@@ -585,6 +587,53 @@ private fun focusPostingRegression() {
     check(neverCalled.requestThreads.isEmpty())
     handler.reset()
     println("PASS protocol focus leaves transport free and invalidates queued or in-flight acquisition at teardown")
+}
+
+private fun externalFocusLossRegression() {
+    val handler = android.os.Handler
+    handler.reset()
+    val originalSdk = Build.VERSION.SDK_INT
+    try {
+        for (sdk in listOf(16, 33)) {
+            Build.VERSION.SDK_INT = sdk
+            val manager = AudioManager()
+            val decoder = AudioDecoder()
+            var lossNotified = 0
+            val audio = com.andrerinas.openheadunit.aap.AapAudio(
+                decoder, manager, com.andrerinas.openheadunit.utils.Settings(),
+                onSystemAudioFocusLost = { lossNotified++ }
+            )
+            try {
+                decoder.start(6, 3, 48000, 16, 2)
+                audio.preparePlayback(6)
+                handler.runAll()
+                check(manager.focus.size == 1 && lossNotified == 0)
+
+                // External source (e.g. car FM radio) takes permanent focus and abandons it.
+                val external = AudioManager.OnAudioFocusChangeListener {}
+                manager.requestAudioFocus(external, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+                manager.abandonAudioFocus(external)
+                handler.runAll()
+                check(manager.focus.isEmpty() && lossNotified == 1)
+
+                // In-flight packet activity before phone pauses must not steal focus back.
+                val owner = decoder.getTrack(6)!!.playbackOwner
+                decoder.playbackCallbacks.activity(6, owner)
+                handler.runAll()
+                check(manager.focus.isEmpty() && lossNotified == 1)
+
+                // Next explicit Media Start re-acquires system focus cleanly.
+                audio.preparePlayback(6)
+                handler.runAll()
+                check(manager.focus.size == 1 && lossNotified == 1)
+            } finally {
+                audio.releaseAllFocus(); handler.runAll(); decoder.stop(); handler.reset()
+            }
+        }
+    } finally {
+        Build.VERSION.SDK_INT = originalSdk
+    }
+    println("PASS external permanent focus loss notifies phone, ignores in-flight activity, and re-acquires on Start (API 16 & 33)")
 }
 
 private fun closedTailRegression() {
@@ -1044,6 +1093,45 @@ private fun drainedProtocolReleaseRegression() {
             check(manager.focus.size == 1) { "drained protocol release prevented fresh Start focus" }
         } finally { audio.releaseAllFocus(); handler.runAll(); decoder.stop(); handler.reset() }
         println("PASS drained Stop avoids protocol handoff acquisition and rearms fresh Start on API $api")
+    }
+    android.os.Build.VERSION.SDK_INT = 33
+}
+
+private fun drainPollRegression() {
+    val handler = android.os.Handler
+    val originalClock = SystemClock.offsetMs
+    for (api in listOf(16, 33)) {
+        android.os.Build.VERSION.SDK_INT = api; handler.reset()
+        val decoder = AudioDecoder(); val manager = AudioManager()
+        val audio = com.andrerinas.openheadunit.aap.AapAudio(decoder, manager,
+            com.andrerinas.openheadunit.utils.Settings())
+        try {
+            audio.noteSinkCodec(5, 1); audio.precreateAudioTrack(5)
+            // Each Start or DATA packet announces playback once more.
+            repeat(5) { audio.preparePlayback(5) }
+            handler.runAll()
+            check(manager.focus.size == 1)
+            val track = decoder.getTrack(5)!!
+            track.write(pcm(240), 0, 960)
+            check(handler.delayedMs.isNotEmpty() && handler.delayedMs.all { it == 500L }) {
+                "open input queued a poll other than 500 ms: ${handler.delayedMs.toList()}"
+            }
+            SystemClock.offsetMs += 2000
+            repeat(3) {
+                val due = handler.delayed.toList(); handler.delayed.clear(); handler.delayedMs.clear()
+                due.forEach { it.run() }; handler.runAll()
+                check(handler.delayedMs.all { it == 500L }) { "open input left the slow poll: ${handler.delayedMs.toList()}" }
+            }
+            check(manager.focus.size == 1) { "a slow poll released focus of an open input" }
+            handler.delayedMs.clear()
+            audio.stopAudio(5); handler.runAll()
+            check(handler.delayedMs.contains(50L)) { "Stop queued no 50 ms poll: ${handler.delayedMs.toList()}" }
+            SystemClock.offsetMs += 2000
+            waitFor("drained focus release after Stop") {
+                handler.delayed.poll()?.run(); handler.runAll(); manager.focus.isEmpty()
+            }
+        } finally { audio.releaseAllFocus(); handler.runAll(); decoder.stop(); handler.reset(); SystemClock.offsetMs = originalClock }
+        println("PASS open input keeps only the slow drain poll; Stop restores the 50 ms poll on API $api")
     }
     android.os.Build.VERSION.SDK_INT = 33
 }

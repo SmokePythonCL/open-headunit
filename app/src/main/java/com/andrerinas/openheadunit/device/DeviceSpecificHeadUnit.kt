@@ -33,9 +33,9 @@ data class DeviceHackDefinition(
     val preferenceKey: String,
     val checkingResId: Int,
     val unavailableResId: Int,
-    val isAvailable: () -> Boolean,
+    val isAvailable: (Context) -> Boolean,
     val scope: DeviceHackScope,
-    val create: (ProjectionVideoControl) -> DeviceHack
+    val create: (Context, ProjectionVideoControl) -> DeviceHack
 )
 
 data class DeviceProfile(
@@ -59,9 +59,56 @@ object DeviceProfiles {
                 preferenceKey = "device-specific-pause-projection-on-reverse",
                 checkingResId = R.string.device_specific_mcu_checking,
                 unavailableResId = R.string.device_specific_mcu_unavailable,
-                isAvailable = AdayoMcuGearSource::canAccessMcu,
+                isAvailable = { AdayoMcuGearSource.canAccessMcu() },
                 scope = DeviceHackScope.PROJECTION_SESSION,
-                create = { video -> AdayoReverseCameraHack(video) }
+                create = { _, video -> AdayoReverseCameraHack(video) }
+            ))
+        ),
+        DeviceProfile(
+            "lynk_co",
+            R.string.device_specific_model_lynk_co,
+            listOf(DeviceHackDefinition(
+                id = LynkCoWifiHack.ID,
+                titleResId = R.string.device_specific_lynk_co_wifi,
+                descriptionResId = R.string.device_specific_lynk_co_wifi_summary,
+                helpResId = R.string.device_specific_lynk_co_wifi_help,
+                preferenceKey = "device-specific-lynk-co-wifi-ipcp",
+                checkingResId = R.string.device_specific_mcu_checking,
+                unavailableResId = R.string.device_specific_mcu_unavailable,
+                // Nothing to probe: the flag is either in this ROM's WifiManager or it is not,
+                // and in the latter case the hack simply does nothing.
+                isAvailable = { true },
+                scope = DeviceHackScope.SERVICE,
+                create = { context, _ -> LynkCoWifiHack(context) }
+            ))
+        ),
+        DeviceProfile(
+            "tengshi_mainui",
+            R.string.device_specific_model_tengshi,
+            listOf(DeviceHackDefinition(
+                id = TengshiAudioHandbackHack.ID,
+                titleResId = R.string.device_specific_tengshi_sound,
+                descriptionResId = R.string.device_specific_tengshi_sound_summary,
+                helpResId = R.string.device_specific_tengshi_sound_help,
+                preferenceKey = "device-specific-tengshi-audio-handback",
+                checkingResId = R.string.device_specific_mcu_checking,
+                unavailableResId = R.string.device_specific_mcu_unavailable,
+                // Nothing to probe: without MainUI the request is never sent.
+                isAvailable = { true },
+                // The projection screen can resume before the session starts, so not PROJECTION_SESSION.
+                scope = DeviceHackScope.SERVICE,
+                create = { _, _ -> TengshiAudioHandbackHack() }
+            ), DeviceHackDefinition(
+                id = TengshiReverseCameraHack.ID,
+                titleResId = R.string.device_specific_pause_projection_reverse,
+                descriptionResId = R.string.device_specific_pause_projection_reverse_summary,
+                helpResId = R.string.device_specific_pause_projection_reverse_tengshi_help,
+                preferenceKey = "device-specific-tengshi-pause-projection-on-reverse",
+                checkingResId = R.string.device_specific_mainui_checking,
+                unavailableResId = R.string.device_specific_mainui_unavailable,
+                isAvailable = { TengshiMainUiReverseSource.canReach(it) },
+                scope = DeviceHackScope.SERVICE,
+                create = { context, video -> TengshiReverseCameraHack(video, TengshiMainUiReverseSource(context)) }
             ))
         ),
         DeviceProfile(
@@ -77,16 +124,20 @@ object DeviceProfiles {
                 unavailableResId = R.string.device_specific_topway_unavailable,
                 isAvailable = { com.andrerinas.openheadunit.utils.TopwayCarState.isSupported },
                 scope = DeviceHackScope.PROJECTION_SESSION,
-                create = { video -> TopwayReverseCameraHack(video) }
+                create = { _, video -> TopwayReverseCameraHack(video) }
             ))
         )
     )
 
+    /** Whether [id] is on for the selected model. A key left on under another model reads false. */
+    fun isHackOn(settings: DeviceSpecificHeadUnitSettings, id: String): Boolean =
+        selected(settings).hacks.any { it.id == id && settings.isEnabled(it) }
+
     fun selected(settings: DeviceSpecificHeadUnitSettings): DeviceProfile =
         all.firstOrNull { it.id == settings.modelKey } ?: all.first()
 
-    fun enabledHacks(settings: DeviceSpecificHeadUnitSettings): List<DeviceHackSpec> =
+    fun enabledHacks(context: Context, settings: DeviceSpecificHeadUnitSettings): List<DeviceHackSpec> =
         selected(settings).hacks.filter { settings.isEnabled(it) }.map { hack ->
-            DeviceHackSpec(hack.id, scope = hack.scope, create = hack.create)
+            DeviceHackSpec(hack.id, scope = hack.scope, create = { video -> hack.create(context, video) })
         }
 }

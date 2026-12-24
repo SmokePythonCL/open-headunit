@@ -37,6 +37,35 @@ class ConnectionIssuesTest {
         }
     }
 
+    // A refusal is found while the main screen is already up and retrying, and that screen read the
+    // record only on resume, so the banner stayed away (2026-10-24, Note8). It collects these now.
+    @Test
+    fun `a write that changes the record is announced`() {
+        val before = ConnectionIssues.changes.value
+        ConnectionIssues.raiseOnce(store, ConnectionIssue.PHONE_REFUSED_HANDS_FREE, 1_000L)
+        assertEquals(before + 1, ConnectionIssues.changes.value)
+        ConnectionIssues.clear(store, ConnectionIssue.PHONE_REFUSED_HANDS_FREE)
+        assertEquals(before + 2, ConnectionIssues.changes.value)
+    }
+
+    @Test
+    fun `a write that changes nothing is not announced`() {
+        ConnectionIssues.raiseOnce(store, ConnectionIssue.PHONE_REFUSED_HANDS_FREE, 1_000L)
+        val before = ConnectionIssues.changes.value
+        ConnectionIssues.raiseOnce(store, ConnectionIssue.PHONE_REFUSED_HANDS_FREE, 2_000L)
+        ConnectionIssues.clear(store, ConnectionIssue.BSSID_UNAVAILABLE)
+        assertEquals(before, ConnectionIssues.changes.value)
+    }
+
+    @Test
+    fun `the local hotspot record stands and clears on its own`() {
+        ConnectionIssues.raise(store, ConnectionIssue.LOCAL_HOTSPOT_FAILED, 4_000L)
+        assertEquals(4_000L, store.read(ConnectionIssue.LOCAL_HOTSPOT_FAILED))
+        assertEquals(0L, store.read(ConnectionIssue.HOTSPOT_NOT_RUNNING))
+        ConnectionIssues.clear(store, ConnectionIssue.LOCAL_HOTSPOT_FAILED)
+        assertTrue(ConnectionIssues.standing(store).isEmpty())
+    }
+
     @Test
     fun `nothing raised means nothing standing`() {
         assertTrue(ConnectionIssues.standing(store).isEmpty())

@@ -8,10 +8,17 @@
 
     <queries>
         <package android:name="com.xygala.bluetooth" />
+        <package android:name="com.hzbhd.service.bluetooth" />
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.syu.ms" />
         <!-- Rootless HCT bridge discovery when SELinux hides /dev/goc_serial. -->
         <package android:name="android.microntek.mtcser" />
+        <!-- Vendor key services whose presence turns a car key route on. -->
+        <package android:name="com.roadrover.carinfo" />
+        <package android:name="com.dftc.carinput" />
+        <package android:name="com.olaelectric.hmiclient" />
+        <!-- Tengshi stock UI: asked to hand the speakers back after its car screen. -->
+        <package android:name="com.ts.MainUI" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -54,10 +61,9 @@
         android:required="false" />
 
     <permission
-        android:name="com.andrerinas.openheadunit.permission.NAVIGATION_UPDATE"
+        android:name="com.andrerinas.headunitrevived.permission.NAVIGATION_UPDATE"
         android:protectionLevel="signature" />
 
-    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -68,6 +74,9 @@
         tools:targetApi="s" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Lights the screen while a Native AA phone joins (JoinScreenWake): newer Android only lets
+         ACQUIRE_CAUSES_WAKEUP turn it on for an app that holds this. -->
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -109,6 +118,7 @@
 
     <application
         android:name=".App"
+        android:allowBackup="@bool/allow_backup"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/title"
@@ -117,7 +127,24 @@
         tools:ignore="GoogleAppIndexingWarning">
 
         <activity
+            android:name=".connection.carplaybox.CarPlayBoxActivity"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:theme="@style/AppTheme" />
+
+        <activity
+            android:name=".connection.carplaynative.CarPlayNativeActivity"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:theme="@style/AppTheme" />
+
+        <activity
             android:name=".aap.AapProjectionActivity"
+            android:allowEmbedded="true"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:hardwareAccelerated="true"

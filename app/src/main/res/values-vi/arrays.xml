@@ -9,6 +9,7 @@
         <item>Tín hiệu đèn xe (ILL+)</item>
         <item>Vị trí (theo khu vực)</item>
         <item>Tự động (Theo hệ thống)</item>
+        <item>System theme signal</item>
 </string-array>
 
     <string-array name="app_theme">
@@ -22,6 +23,7 @@
         <item>Độ sáng màn hình</item>
         <item>Tín hiệu đèn xe (ILL+)</item>
         <item>Vị trí (theo khu vực)</item>
+        <item>System theme signal</item>
     </string-array>
 
     <string-array name="screen_orientation">

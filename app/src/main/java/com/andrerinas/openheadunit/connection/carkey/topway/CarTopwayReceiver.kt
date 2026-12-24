@@ -1,259 +1,167 @@
 package com.andrerinas.openheadunit.connection.carkey.topway
 
 import android.content.Context
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
 import android.view.KeyEvent
+import com.andrerinas.openheadunit.App
+import com.andrerinas.openheadunit.carplay.CarPlayService
 import com.andrerinas.openheadunit.connection.carkey.CarKeyReceiver
 import com.andrerinas.openheadunit.input.TopwayKey
+import com.andrerinas.openheadunit.input.TopwayPressTracker
 import com.andrerinas.openheadunit.utils.AppLog
 import java.io.File
 
 /**
- * Steering-wheel and front-panel key receiver for Topway / XYAUTO head units
- * (Allwinner T3/T3L/T8, Spreadtrum SC9853i, TS9/TS10/TS18).
+ * Wheel and panel keys on Topway / XYAUTO units, from `android.tw.john.TWUtil` on `/dev/tw`.
+ * Registered only where both exist. A listener takes nothing from the firmware, and a local CarPlay
+ * session needs the wheel without an Android Auto one, so it is not session-scoped.
  *
- * These units expose MCU messages on `/dev/tw` (`0666`) through `android.tw.john.TWUtil` in
- * `/system/framework/framework.jar`. Opening a read listener for `0x0201` and `0x8201` receives
- * every physical button press in real time without requiring root or hijacking audio focus from
- * Topway's stock services when Open Headunit is idle.
+ * Next, Prev, Mode and Mute carry a second action on a long press; see [TopwayPressTracker].
  */
 class CarTopwayReceiver : CarKeyReceiver {
 
-    companion object {
-        private const val TWUTIL_CLASS = "android.tw.john.TWUtil"
-        private const val HANDLER_TAG = "OpenHeadunitKeyRx"
-        const val LONG_PRESS_THRESHOLD_MS = 600L
-        const val SHORT_PRESS_TIMEOUT_MS = 380L
-
-        val DUAL_ACTION_KEYS = setOf(
-            0x07, // Mute
-            0x12, // Mode
-            0x05, // Next
-            0x06, // Prev
-        )
-    }
-
     private var twUtil: Any? = null
     private var handler: Handler? = null
-    private var lastTopwayCode: Int = TopwayKey.NO_KEY
-    private var lastKeyAtMs: Long = 0L
-
-    private var currentHoldingKey: Int? = null
-    private var firstKeyPressMs: Long = 0L
-    private var longPressTriggered: Boolean = false
-    private var pendingShortRunnable: Runnable? = null
-    private var pendingLongRunnable: Runnable? = null
+    private var lastCode = TopwayKey.NO_KEY
+    private var lastAtMs = 0L
+    private val holds = TopwayPressTracker()
 
     override val isSupported: Boolean by lazy {
-        runCatching {
+        try {
             Class.forName(TWUTIL_CLASS)
-            File("/dev/tw").exists()
-        }.getOrDefault(false)
+            File(DEVICE).exists()
+        } catch (e: Throwable) {
+            false
+        }
     }
 
-    override val isSUNeeded: Boolean = false
+    override val isSUNeeded = false
 
     override fun register(context: Context) {
         if (twUtil != null) return
-
-        val appContext = context.applicationContext
+        val app = context.applicationContext
+        App.provide(app).settings.migrateTopwayBindings()
+        var opened: Any? = null
         try {
             val clazz = Class.forName(TWUTIL_CLASS)
             val instance = clazz.getDeclaredConstructor().newInstance()
-            val openMethod = clazz.getMethod("open", ShortArray::class.java)
-            val filter = shortArrayOf(
-                TopwayKey.WHAT_KEY_EVENT.toShort(),
-                TopwayKey.WHAT_SYNTH_KEY_EVENT.toShort(),
-            )
-            val result = openMethod.invoke(instance, filter) as? Int ?: -1
+            val filter = shortArrayOf(TopwayKey.WHAT_KEY_EVENT.toShort(), TopwayKey.WHAT_SYNTH_KEY_EVENT.toShort())
+            val result = clazz.getMethod("open", ShortArray::class.java).invoke(instance, filter) as? Int ?: -1
             if (result != 0) {
-                AppLog.w("CarKeyReceiver: Topway TWUtil.open(/dev/tw) returned $result")
+                AppLog.w("CarTopwayReceiver: TWUtil.open($DEVICE) returned $result")
                 return
             }
-
-            val msgHandler = object : Handler(Looper.getMainLooper()) {
-                override fun handleMessage(msg: Message) {
-                    val topwayCode = TopwayKey.extractKeyCode(msg.what, msg.arg1, msg.arg2)
-                    if (topwayCode == TopwayKey.NO_KEY) return
-
-                    val now = SystemClock.elapsedRealtime()
-
-                    if (topwayCode in DUAL_ACTION_KEYS) {
-                        if (topwayCode != currentHoldingKey) {
-                            pendingShortRunnable?.run()
-                            pendingShortRunnable = null
-                            pendingLongRunnable?.let { removeCallbacks(it) }
-                            pendingLongRunnable = null
-
-                            currentHoldingKey = topwayCode
-                            firstKeyPressMs = now
-                            longPressTriggered = false
-
-                            val keyCode = TopwayKey.toKeyCode(topwayCode)
-                            val shortRunnable = Runnable {
-                                if (!longPressTriggered && currentHoldingKey == topwayCode) {
-                                    currentHoldingKey = null
-                                    dispatchShortPress(appContext, topwayCode, keyCode, msg.what, msg.arg1)
-                                }
-                            }
-                            pendingShortRunnable = shortRunnable
-                            postDelayed(shortRunnable, SHORT_PRESS_TIMEOUT_MS)
-
-                            val longRunnable = Runnable {
-                                if (currentHoldingKey == topwayCode && !longPressTriggered) {
-                                    longPressTriggered = true
-                                    removeCallbacks(shortRunnable)
-                                    currentHoldingKey = null
-                                    dispatchLongPress(appContext, topwayCode)
-                                }
-                            }
-                            pendingLongRunnable = longRunnable
-                            postDelayed(longRunnable, LONG_PRESS_THRESHOLD_MS)
-                        } else {
-                            if (now - firstKeyPressMs >= LONG_PRESS_THRESHOLD_MS && !longPressTriggered) {
-                                longPressTriggered = true
-                                pendingShortRunnable?.let { removeCallbacks(it) }
-                                pendingShortRunnable = null
-                                currentHoldingKey = null
-                                dispatchLongPress(appContext, topwayCode)
-                            } else if (!longPressTriggered) {
-                                pendingShortRunnable?.let {
-                                    removeCallbacks(it)
-                                    postDelayed(it, SHORT_PRESS_TIMEOUT_MS)
-                                }
-                            }
-                        }
-                        return
-                    }
-
-                    val debounceMs = TopwayKey.debounceWindowMs(topwayCode)
-                    if (topwayCode == lastTopwayCode && now - lastKeyAtMs < debounceMs) {
-                        AppLog.d(
-                            "CarKeyReceiver: Debounced duplicate Topway key 0x%02X (%d ms < %d ms)".format(
-                                topwayCode,
-                                now - lastKeyAtMs,
-                                debounceMs,
-                            ),
-                        )
-                        return
-                    }
-                    lastTopwayCode = topwayCode
-                    lastKeyAtMs = now
-
-                    val keyCode = TopwayKey.toKeyCode(topwayCode)
-                    val name = TopwayKey.nameOf(topwayCode) ?: "unnamed"
-                    AppLog.i(
-                        "CarKeyReceiver: Topway key %s 0x%02X (what=0x%04X arg1=%d) -> keycode %d".format(
-                            name,
-                            topwayCode,
-                            msg.what,
-                            msg.arg1,
-                            keyCode,
-                        ),
-                    )
-
-                    broadcastDebugKey(appContext, keyCode, topwayCode, name, msg.what, msg.arg1, "direct")
-                    handleClick(appContext, keyCode)
-                }
+            opened = instance
+            val keys = object : Handler(Looper.getMainLooper()) {
+                override fun handleMessage(msg: Message) = onMessage(app, msg)
             }
-
             clazz.getMethod("start").invoke(instance)
-            clazz.getMethod("addHandler", String::class.java, Handler::class.java)
-                .invoke(instance, HANDLER_TAG, msgHandler)
-
-            this.twUtil = instance
-            this.handler = msgHandler
-            AppLog.i("CarKeyReceiver: Registered Topway TWUtil key receiver on /dev/tw")
-        } catch (e: Exception) {
-            AppLog.e("CarKeyReceiver: Failed to initialize Topway TWUtil receiver", e)
+            clazz.getMethod("addHandler", String::class.java, Handler::class.java).invoke(instance, HANDLER_TAG, keys)
+            twUtil = instance
+            handler = keys
+            AppLog.i("CarTopwayReceiver: Listening for Topway keys on $DEVICE")
+        } catch (e: Throwable) {
+            AppLog.e("CarTopwayReceiver: TWUtil key listener failed", e)
+            // An open device left behind would add one more on every later session.
+            opened?.let { release(it) }
         }
-    }
-
-    private fun dispatchShortPress(context: Context, topwayCode: Int, keyCode: Int, what: Int, arg1: Int) {
-        val name = TopwayKey.nameOf(topwayCode) ?: "unnamed"
-        AppLog.i("CarKeyReceiver: Topway short press %s 0x%02X -> keycode %d".format(name, topwayCode, keyCode))
-        broadcastDebugKey(context, keyCode, topwayCode, name, what, arg1, "short")
-        if (com.andrerinas.openheadunit.carplay.CarPlayService.isActive &&
-            (keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ||
-                keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
-                keyCode == KeyEvent.KEYCODE_CALL ||
-                keyCode == KeyEvent.KEYCODE_ENDCALL ||
-                keyCode == KeyEvent.KEYCODE_VOICE_ASSIST)
-        ) {
-            com.andrerinas.openheadunit.carplay.CarPlayService.sendSteeringWheelKey(keyCode)
-            return
-        }
-        handleClick(context, keyCode)
-    }
-
-    private fun dispatchLongPress(context: Context, topwayCode: Int) {
-        val name = TopwayKey.nameOf(topwayCode) ?: "unnamed"
-        AppLog.i("CarKeyReceiver: Topway LONG press %s 0x%02X triggered".format(name, topwayCode))
-        broadcastDebugKey(context, TopwayKey.toKeyCode(topwayCode), topwayCode, name, 0, 0, "long")
-        if (com.andrerinas.openheadunit.carplay.CarPlayService.isActive && topwayCode == 0x07) {
-            com.andrerinas.openheadunit.carplay.CarPlayService.sendSteeringWheelKey(KeyEvent.KEYCODE_VOICE_ASSIST)
-            return
-        }
-        when (topwayCode) {
-            0x07 -> toggleVoiceAssistant(context)
-            0x12 -> handleClick(context, KeyEvent.KEYCODE_HOME)
-            0x05 -> handleClick(context, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
-            0x06 -> handleClick(context, KeyEvent.KEYCODE_MEDIA_REWIND)
-            else -> handleClick(context, TopwayKey.toKeyCode(topwayCode))
-        }
-    }
-
-    private fun broadcastDebugKey(
-        context: Context,
-        keyCode: Int,
-        topwayCode: Int,
-        name: String,
-        what: Int,
-        arg1: Int,
-        pressType: String,
-    ) {
-        context.sendBroadcast(
-            Intent("com.andrerinas.openheadunit.DEBUG_KEY").apply {
-                setPackage(context.packageName)
-                putExtra("action", "Topway.TWUtil")
-                putExtra("keyCode", keyCode)
-                putExtra("topway_code", "0x%02X (%s)".format(topwayCode, name))
-                putExtra("what", "0x%04X".format(what))
-                putExtra("arg1", arg1)
-                putExtra("press_type", pressType)
-            },
-        )
     }
 
     override fun unregister() {
         val instance = twUtil ?: return
         twUtil = null
-        handler?.let { h ->
-            pendingShortRunnable?.let { h.removeCallbacks(it) }
-            pendingLongRunnable?.let { h.removeCallbacks(it) }
-            h.removeCallbacksAndMessages(null)
-        }
+        handler?.removeCallbacksAndMessages(null)
         handler = null
-        currentHoldingKey = null
+        holds.reset()
+        release(instance)
+        AppLog.i("CarTopwayReceiver: Stopped listening for Topway keys")
+    }
 
-        try {
-            val clazz = instance.javaClass
-            runCatching {
-                clazz.getMethod("removeHandler", String::class.java).invoke(instance, HANDLER_TAG)
+    private fun release(instance: Any) {
+        val clazz = instance.javaClass
+        for (call in listOf("removeHandler", "stop", "close")) {
+            try {
+                if (call == "removeHandler") {
+                    clazz.getMethod(call, String::class.java).invoke(instance, HANDLER_TAG)
+                } else {
+                    clazz.getMethod(call).invoke(instance)
+                }
+            } catch (e: Throwable) {
+                AppLog.w("CarTopwayReceiver: TWUtil.$call failed: $e")
             }
-            runCatching {
-                clazz.getMethod("stop").invoke(instance)
-            }
-            runCatching {
-                clazz.getMethod("close").invoke(instance)
-            }
-            AppLog.i("CarKeyReceiver: Unregistered Topway TWUtil key receiver")
-        } catch (e: Exception) {
-            AppLog.e("CarKeyReceiver: Error closing Topway TWUtil receiver", e)
         }
+    }
+
+    private fun onMessage(context: Context, msg: Message) {
+        val code = TopwayKey.extractKeyCode(msg.what, msg.arg1, msg.arg2)
+        if (code == TopwayKey.NO_KEY) return
+        val now = SystemClock.elapsedRealtime()
+        if (code in TopwayPressTracker.DUAL_ACTION_KEYS) {
+            holds.onMessage(code, now).forEach { onPress(context, it) }
+            scheduleHoldCheck(context)
+            return
+        }
+        val repeat = TopwayKey.isRepeat(lastCode, lastAtMs, code, now)
+        lastAtMs = TopwayKey.windowStartMs(lastCode, lastAtMs, code, now)
+        lastCode = code
+        if (repeat) return
+        click(context, code, "what=0x%04X arg1=%d".format(msg.what, msg.arg1))
+    }
+
+    private fun scheduleHoldCheck(context: Context) {
+        val keys = handler ?: return
+        keys.removeCallbacksAndMessages(holds)
+        val at = holds.nextCheckAtMs() ?: return
+        val check = Runnable {
+            holds.onTimer(SystemClock.elapsedRealtime())?.let { onPress(context, it) }
+            scheduleHoldCheck(context)
+        }
+        val delay = (at - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        keys.postAtTime(check, holds, SystemClock.uptimeMillis() + delay)
+    }
+
+    private fun onPress(context: Context, press: TopwayPressTracker.Press) {
+        if (press.isLong) longClick(context, press.code) else click(context, press.code, "short press")
+    }
+
+    private fun longClick(context: Context, code: Int) {
+        val virtual = TopwayKey.toKeyCode(code)
+        AppLog.i("CarTopwayReceiver: Long press %s 0x%02X".format(TopwayKey.nameOf(code), code))
+        showRawKey(context, "Topway.TWUtil", virtual,
+            "topway_code" to "0x%02X (%s)".format(code, TopwayKey.nameOf(code)), "press_type" to "long")
+        val send = TopwayPressTracker.longPressCode(code)
+        when {
+            send == KeyEvent.KEYCODE_VOICE_ASSIST && CarPlayService.isActive ->
+                CarPlayService.sendSteeringWheelKey(send)
+            send == KeyEvent.KEYCODE_VOICE_ASSIST -> toggleVoiceAssistant(context)
+            else -> handleClick(context, virtual, send, ROUTE)
+        }
+    }
+
+    private fun click(context: Context, code: Int, detail: String) {
+        val virtual = TopwayKey.toKeyCode(code)
+        val send = TopwayKey.sendCode(code, App.provide(context).settings.keyBindings)
+        val name = TopwayKey.nameOf(code) ?: "unnamed"
+        AppLog.i("CarTopwayReceiver: Key %s 0x%02X (%s) -> keycode %d, sends %d"
+            .format(name, code, detail, virtual, send))
+        showRawKey(context, "Topway.TWUtil", virtual,
+            "topway_code" to "0x%02X (%s)".format(code, name), "press" to detail)
+        val carPlayKey = TopwayKey.carPlayCode(send)
+        if (carPlayKey != null && CarPlayService.isActive) {
+            CarPlayService.sendSteeringWheelKey(carPlayKey)
+            return
+        }
+        // No press identity: the firmware may also inject this key as a key event, and the copy must merge.
+        handleClick(context, virtual, send, ROUTE)
+    }
+
+    private companion object {
+        const val TWUTIL_CLASS = "android.tw.john.TWUtil"
+        const val DEVICE = "/dev/tw"
+        const val HANDLER_TAG = "OpenHeadunitKeyRx"
+        const val ROUTE = "carkey-topway"
     }
 }

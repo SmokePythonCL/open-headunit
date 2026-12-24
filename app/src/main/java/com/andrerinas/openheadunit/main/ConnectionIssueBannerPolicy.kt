@@ -23,6 +23,7 @@ object ConnectionIssueBannerPolicy {
         ConnectionIssue.VIDEO_LINK_TOO_SLOW,
         ConnectionIssue.HANDS_FREE_HELD_ELSEWHERE,
         ConnectionIssue.HANDS_FREE_RECORD_REFUSED,
+        ConnectionIssue.PHONE_REFUSED_HANDS_FREE,
         ConnectionIssue.PHONE_HOLDS_STALE_ENDPOINT
     )
 
@@ -49,12 +50,16 @@ object ConnectionIssueBannerPolicy {
      *   group there is not the reason a connection failed.
      * - `WIFI_DIRECT_STACK_CYCLED` is raised in the same manager's state receiver and is the cause
      *   the refusal above is usually the symptom of, so it is keyed the same way.
+     * - `WIFI_DIRECT_RESTARTS_UNIT` is raised at boot by `FrameworkRestartWatch`, from a mark only a
+     *   Native AA WiFi Direct handoff or session writes.
      * - `WIFI_RADIO_OFF` is raised on the branch above both of those, where the radio is off and the
      *   platform refuses to switch it on, so no group is ever asked for. Same transport, same key.
      * - `HANDS_FREE_HELD_ELSEWHERE` is raised by the wake poke in `NativeAaHandshakeManager`, which
      *   only runs in Native AA but runs on both of its transports, so it is keyed to both.
      * - `HANDS_FREE_RECORD_REFUSED` is raised where that manager opens its listeners, which is the
      *   same mode on the same two transports, so it is keyed the same way.
+     * - `PHONE_REFUSED_HANDS_FREE` is raised by the same wake poke, when the phone drops it whole,
+     *   so it is keyed like `HANDS_FREE_HELD_ELSEWHERE`.
      * - `HOME_WIFI_REJOINED_BESIDE_GROUP` is raised in `StationStandDown`, which only stands the
      *   station down for a Native AA WiFi Direct group.
      * - `STALE_USB_ACCESSORY` is raised in `UsbLauncherManager` once both recovery steps fail. USB
@@ -68,12 +73,15 @@ object ConnectionIssueBannerPolicy {
         mode: Int,
         transport: NativeTransport,
         wirelessSelected: Boolean,
+        localHotspot: Boolean = false,
     ): Set<ConnectionIssue> {
         // Keyed on its endpoint rather than on a mode or on wireless being chosen: it is raised
         // only when the peer we dialled was Android Auto's own head unit server, so its presence
         // already proves the route that produces it ran. Self Mode reaches it either way.
+        // AA_LACKS_PROJECTION_ROLE is raised only on the loopback :5277 endpoint.
         val anyMode = setOf(
             ConnectionIssue.HEADUNIT_SERVER_NOT_ANSWERING,
+            ConnectionIssue.AA_LACKS_PROJECTION_ROLE,
             ConnectionIssue.STALE_USB_ACCESSORY
         )
         // A cable-only unit never brings the wireless stack up, so none of the rest can be the
@@ -86,14 +94,17 @@ object ConnectionIssueBannerPolicy {
                 ConnectionIssue.WIFI_DIRECT_GROUP_REFUSED,
                 ConnectionIssue.WIFI_DIRECT_STACK_CYCLED,
                 ConnectionIssue.WIFI_DIRECT_STACK_STUCK,
+                ConnectionIssue.WIFI_DIRECT_RESTARTS_UNIT,
                 ConnectionIssue.WIFI_RADIO_OFF,
                 ConnectionIssue.FIVE_GHZ_CHANNEL_REFUSED,
                 ConnectionIssue.HOME_WIFI_REJOINED_BESIDE_GROUP
             )
-            NativeTransport.HOTSPOT -> EITHER_NATIVE_TRANSPORT + setOf(
-                ConnectionIssue.HOTSPOT_CONFIG_UNREADABLE,
-                ConnectionIssue.HOTSPOT_NOT_RUNNING
-            )
+            // The local source never resolves a system hotspot, so its own record replaces both.
+            NativeTransport.HOTSPOT -> EITHER_NATIVE_TRANSPORT + if (localHotspot) {
+                setOf(ConnectionIssue.LOCAL_HOTSPOT_FAILED)
+            } else {
+                setOf(ConnectionIssue.HOTSPOT_CONFIG_UNREADABLE, ConnectionIssue.HOTSPOT_NOT_RUNNING)
+            }
         }
     }
 
@@ -123,13 +134,18 @@ object ConnectionIssueBannerPolicy {
      * frame rate is deliberately not a remedy here: it is a guess at the ceiling, and only a
      * session that renders proves it was enough. `HEADUNIT_SERVER_NOT_ANSWERING` has no entry
      * either: its remedy is on the phone, and a handshake that completes disproves it.
+     * `AA_LACKS_PROJECTION_ROLE` has none: the role is outside the app.
      * `HANDS_FREE_HELD_ELSEWHERE` has none for the same shape of reason: the lever is the other
-     * device, and the next wake pass that reads the link free retires it.
+     * device, and the next wake pass that reads the link free retires it. `PHONE_REFUSED_HANDS_FREE`
+     * is its mirror: the lever is one of the phone's other audio devices, and a hands-free
+     * connection that completes retires it.
      * `PHONE_HOLDS_STALE_ENDPOINT` has none either: the record lives on the phone, no setting here
      * reaches it, and a dial this unit serves disproves it. `HANDS_FREE_RECORD_REFUSED` has none
      * because it is this unit's own Bluetooth stack refusing, and a registration that succeeds on a
      * later arming retires it. `HOME_WIFI_REJOINED_BESIDE_GROUP` has none: its lever is in Android's
      * WiFi settings, and a stand-down that holds through a session retires it.
+     * `WIFI_DIRECT_RESTARTS_UNIT` has none: its remedy is leaving WiFi Direct, which [relevantNow]
+     * already answers.
      *
      * @param hotspotSsid [com.andrerinas.openheadunit.utils.Settings.hotspotSsid]
      * @param hotspotPassword [com.andrerinas.openheadunit.utils.Settings.hotspotPassword] — needed

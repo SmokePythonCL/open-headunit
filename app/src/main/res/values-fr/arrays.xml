@@ -10,6 +10,7 @@
         <item>Signal des phares (ILL+)</item>
         <item>Emplacement (par zone)</item>
         <item>Automatique (Système)</item>
+        <item>System theme signal</item>
     </string-array>
 
     <string-array name="app_theme">
@@ -23,6 +24,7 @@
         <item>Luminosité de l\'écran</item>
         <item>Signal des phares (ILL+)</item>
         <item>Emplacement (par zone)</item>
+        <item>System theme signal</item>
     </string-array>
 
     <string-array name="screen_orientation">

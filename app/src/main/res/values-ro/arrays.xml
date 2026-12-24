@@ -9,6 +9,7 @@
         <item>Semnal faruri auto (ILL+)</item>
         <item>Locație (după zonă)</item>
         <item>Automat (Sistem)</item>
+        <item>System theme signal</item>
 </string-array>
 
     <string-array name="app_theme">        <item>Automat (Sistem)</item>
@@ -21,6 +22,7 @@
         <item>Luminozitatea ecranului</item>
         <item>Semnal faruri auto (ILL+)</item>
         <item>Locație (după zonă)</item>
+        <item>System theme signal</item>
 </string-array>
 
     <string-array name="screen_orientation">

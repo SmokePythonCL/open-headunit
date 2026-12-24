@@ -9,6 +9,7 @@ import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.connection.CommManager
 import com.andrerinas.openheadunit.connection.ConnectionPriorityPolicy.Tier
+import com.andrerinas.openheadunit.connection.carplaybox.CarPlayBoxPolicy
 import com.andrerinas.openheadunit.connection.usb.UsbLauncherManager.Companion.ATTACH_FALLBACK_DELAY_MS
 import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.Settings
@@ -27,6 +28,8 @@ class UsbLauncherListener(private val manager: UsbLauncherManager) : UsbReceiver
     override fun onUsbAttach(device: UsbDevice) {
         // Android raises its own dialog only now, so a later scan for this path knows it may be up.
         UsbPermissionAsks.stampAttach(device.deviceName)
+        if (manager.handleCarPlayBox(device)) return
+        if (manager.handleCarPlayNative(device)) return
         if (!UsbDeviceCompat.isConnectable(service, device)) {
             AppLog.i("Ignoring USB device attached in service (${Settings.formatUsbVidPidDisplay(device.vendorId, device.productId)}): ${UsbDeviceCompat.connectableReason(service, device)}")
             return
@@ -35,11 +38,12 @@ class UsbLauncherListener(private val manager: UsbLauncherManager) : UsbReceiver
         val commManager = App.provide(service).commManager
 
         service.userExitedAA = false
+        val selectionRefuses = UsbSelectionPolicy.refusesAutomatic(manager.usbChosen(), UsbUserAsk.ageMs())
 
         if (UsbDeviceCompat.isInAccessoryMode(device)) {
             // Device already in AOA mode (re-enumerated after UsbAttachedActivity switched it).
             AppLog.i("USB accessory device attached, connecting.")
-            service.launchMainActivityIfNeeded("USB accessory attach", defersToAndroid(device))
+            service.launchMainActivityIfNeeded("USB accessory attach", defersToAndroid(device), selectionRefuses)
             manager.checkAlreadyConnected(force = true, settingsRestart = manager.pendingSettingsRestart())
         } else {
             // UsbAttachedActivity normally handles normal-mode devices via the manifest filter.
@@ -49,7 +53,7 @@ class UsbLauncherListener(private val manager: UsbLauncherManager) : UsbReceiver
 
             AppLog.i("Normal USB device attached: $deviceName. Will check auto-connect in ${ATTACH_FALLBACK_DELAY_MS}ms...")
 
-            service.launchMainActivityIfNeeded("USB normal attach ($deviceName)", defersToAndroid(device))
+            service.launchMainActivityIfNeeded("USB normal attach ($deviceName)", defersToAndroid(device), selectionRefuses)
             service.serviceScope.launch {
                 delay(ATTACH_FALLBACK_DELAY_MS)
                 // The manager retains this scan if its own AOA switch is still running.
@@ -74,7 +78,14 @@ class UsbLauncherListener(private val manager: UsbLauncherManager) : UsbReceiver
 
     override fun onUsbDetach(device: UsbDevice) {
         manager.noteRecoveryDeviceDetached(device)
+        manager.handleCarPlayNativeDetach(device)
         val commManager = App.provide(service).commManager
+
+        if (CarPlayBoxPolicy.isBox(UsbDeviceCompat.describe(device))) {
+            val box = service.carPlayBoxManager
+            box.stop("unplugged")
+            box.onBoxDetached()
+        }
 
         service.userExitedAA = false
 
@@ -109,6 +120,13 @@ class UsbLauncherListener(private val manager: UsbLauncherManager) : UsbReceiver
     }
 
     override fun onUsbPermission(granted: Boolean, connect: Boolean, device: UsbDevice) {
+        if (manager.handleCarPlayNativePermission(device, granted)) return
+        if (CarPlayBoxPolicy.isBox(UsbDeviceCompat.describe(device)) &&
+            App.provide(service).settings.carPlayBoxEnabled) {
+            if (granted) manager.handleCarPlayBox(device)
+            else AppLog.w("CarPlayBox: USB permission denied for ${device.deviceName}")
+            return
+        }
         if (!UsbDeviceCompat.isConnectable(service, device)) {
             AppLog.i("Ignoring USB permission callback (VID: ${device.vendorId}): ${UsbDeviceCompat.matchReason(device)}")
             return

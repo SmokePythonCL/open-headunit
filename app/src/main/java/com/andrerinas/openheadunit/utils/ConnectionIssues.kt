@@ -2,6 +2,10 @@ package com.andrerinas.openheadunit.utils
 
 import android.content.Context
 import com.andrerinas.openheadunit.App
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * A reason the last connection attempt failed, in terms a user can act on.
@@ -21,6 +25,13 @@ enum class ConnectionIssue {
 
     /** No usable BSSID, which the WiFi Direct route aborts on rather than sending. */
     BSSID_UNAVAILABLE,
+
+    /**
+     * The local-only hotspot did not start, or ended, so there was no network for the phone to join.
+     * Its remedy is the "Use the system hotspot" setting. Shown in place of the two system hotspot
+     * records while the local source runs.
+     */
+    LOCAL_HOTSPOT_FAILED,
 
     /** The device will not name its own access point, so the phone had nothing to join. */
     HOTSPOT_CONFIG_UNREADABLE,
@@ -58,6 +69,12 @@ enum class ConnectionIssue {
      * [com.andrerinas.openheadunit.connection.wifi.direct.P2pStackWedgePolicy].
      */
     WIFI_DIRECT_STACK_STUCK,
+
+    /**
+     * Android on this unit restarted while a phone was on our WiFi Direct group. The fault is in the
+     * unit's own WiFi Direct, so the lever is the Hotspot transport. A long session retires it.
+     */
+    WIFI_DIRECT_RESTARTS_UNIT,
 
     /**
      * This unit's WiFi is off, and this Android will not let an app switch it on.
@@ -100,6 +117,14 @@ enum class ConnectionIssue {
     HEADUNIT_SERVER_NOT_ANSWERING,
 
     /**
+     * Android Auto on API 33+ registers each session with CDM, and without the car projection
+     * role or an association its car service dies.
+     *
+     * No setting here reaches the role. A Self Mode session that forms disproves it.
+     */
+    AA_LACKS_PROJECTION_ROLE,
+
+    /**
      * Another device holds this unit's hands-free link, so the phone being woken cannot have it.
      *
      * The wake still goes out, because the link is not that phone's and nothing of its is taken.
@@ -118,6 +143,18 @@ enum class ConnectionIssue {
      * milliseconds earlier. No setting reaches it.
      */
     HANDS_FREE_RECORD_REFUSED,
+
+    /**
+     * The phone took this unit's hands-free connection and dropped it at once, with its whole link.
+     *
+     * The other side of [HANDS_FREE_HELD_ELSEWHERE]: here the phone has no place left. It holds two
+     * Bluetooth audio devices at a time, and measured on a Z Fold3 the car's own Bluetooth and a
+     * pair of earbuds filled them, so every wake ended in Android Auto opening on the phone for 5 s
+     * and closing. Certain only when the walk got no answer and the link went too
+     * ([com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.HandsFreeRefusalPolicy]). The
+     * lever is one of the other devices; a hands-free connection that completes disproves it.
+     */
+    PHONE_REFUSED_HANDS_FREE,
 
     /**
      * The phone is dialling a TCP endpoint this unit no longer honours, and cannot be told to stop.
@@ -182,6 +219,14 @@ interface ConnectionIssueStore {
  */
 object ConnectionIssues {
 
+    private val _changes = MutableStateFlow(0L)
+
+    /**
+     * Counts the writes that changed the record. The main screen reads it on resume, but some
+     * reasons are found while that screen is already up and retrying, so it collects this too.
+     */
+    val changes: StateFlow<Long> = _changes.asStateFlow()
+
     fun raise(context: Context, issue: ConnectionIssue) {
         storeFor(context)?.let { raise(it, issue, System.currentTimeMillis()) }
     }
@@ -206,6 +251,7 @@ object ConnectionIssues {
      */
     fun raise(store: ConnectionIssueStore, issue: ConnectionIssue, nowMs: Long) {
         store.write(issue, nowMs)
+        _changes.update { it + 1 }
     }
 
     /**
@@ -215,12 +261,16 @@ object ConnectionIssues {
      * past the user's dismissal on every pass, so the banner could never be dismissed at all.
      */
     fun raiseOnce(store: ConnectionIssueStore, issue: ConnectionIssue, nowMs: Long) {
-        if (store.read(issue) == 0L) store.write(issue, nowMs)
+        if (store.read(issue) != 0L) return
+        store.write(issue, nowMs)
+        _changes.update { it + 1 }
     }
 
     /** Safe to call when the issue was never raised. */
     fun clear(store: ConnectionIssueStore, issue: ConnectionIssue) {
-        if (store.read(issue) != 0L) store.write(issue, 0L)
+        if (store.read(issue) == 0L) return
+        store.write(issue, 0L)
+        _changes.update { it + 1 }
     }
 
     /** Everything currently true, most recently raised first. */
@@ -251,15 +301,19 @@ object ConnectionIssues {
                 ConnectionIssue.BSSID_UNAVAILABLE -> settings.connectionIssueBssidAtEpochMs
                 ConnectionIssue.HOTSPOT_CONFIG_UNREADABLE -> settings.connectionIssueHotspotConfigAtEpochMs
                 ConnectionIssue.HOTSPOT_NOT_RUNNING -> settings.connectionIssueHotspotOffAtEpochMs
+                ConnectionIssue.LOCAL_HOTSPOT_FAILED -> settings.connectionIssueLocalHotspotAtEpochMs
                 ConnectionIssue.WIFI_DIRECT_GROUP_REFUSED -> settings.connectionIssueWifiDirectRefusedAtEpochMs
                 ConnectionIssue.WIFI_DIRECT_STACK_CYCLED -> settings.connectionIssueWifiDirectCycledAtEpochMs
                 ConnectionIssue.WIFI_DIRECT_STACK_STUCK -> settings.connectionIssueWifiDirectStuckAtEpochMs
+                ConnectionIssue.WIFI_DIRECT_RESTARTS_UNIT -> settings.connectionIssueWifiDirectRestartsUnitAtEpochMs
                 ConnectionIssue.WIFI_RADIO_OFF -> settings.connectionIssueWifiRadioOffAtEpochMs
                 ConnectionIssue.VIDEO_LINK_TOO_SLOW -> settings.connectionIssueVideoLinkTooSlowAtEpochMs
                 ConnectionIssue.FIVE_GHZ_CHANNEL_REFUSED -> settings.connectionIssueFiveGhzChannelRefusedAtEpochMs
                 ConnectionIssue.HEADUNIT_SERVER_NOT_ANSWERING -> settings.connectionIssueHeadUnitServerDeafAtEpochMs
+                ConnectionIssue.AA_LACKS_PROJECTION_ROLE -> settings.connectionIssueAaProjectionRoleAtEpochMs
                 ConnectionIssue.HANDS_FREE_HELD_ELSEWHERE -> settings.connectionIssueHandsFreeHeldAtEpochMs
                 ConnectionIssue.HANDS_FREE_RECORD_REFUSED -> settings.connectionIssueHandsFreeRecordRefusedAtEpochMs
+                ConnectionIssue.PHONE_REFUSED_HANDS_FREE -> settings.connectionIssuePhoneRefusedHandsFreeAtEpochMs
                 ConnectionIssue.PHONE_HOLDS_STALE_ENDPOINT -> settings.connectionIssueStaleEndpointAtEpochMs
                 ConnectionIssue.HOME_WIFI_REJOINED_BESIDE_GROUP -> settings.connectionIssueHomeWifiRejoinedAtEpochMs
                 ConnectionIssue.STALE_USB_ACCESSORY -> settings.connectionIssueStaleUsbAccessoryAtEpochMs
@@ -275,15 +329,19 @@ object ConnectionIssues {
                     ConnectionIssue.BSSID_UNAVAILABLE -> settings.connectionIssueBssidAtEpochMs = atEpochMs
                     ConnectionIssue.HOTSPOT_CONFIG_UNREADABLE -> settings.connectionIssueHotspotConfigAtEpochMs = atEpochMs
                     ConnectionIssue.HOTSPOT_NOT_RUNNING -> settings.connectionIssueHotspotOffAtEpochMs = atEpochMs
+                    ConnectionIssue.LOCAL_HOTSPOT_FAILED -> settings.connectionIssueLocalHotspotAtEpochMs = atEpochMs
                     ConnectionIssue.WIFI_DIRECT_GROUP_REFUSED -> settings.connectionIssueWifiDirectRefusedAtEpochMs = atEpochMs
                     ConnectionIssue.WIFI_DIRECT_STACK_CYCLED -> settings.connectionIssueWifiDirectCycledAtEpochMs = atEpochMs
                     ConnectionIssue.WIFI_DIRECT_STACK_STUCK -> settings.connectionIssueWifiDirectStuckAtEpochMs = atEpochMs
+                    ConnectionIssue.WIFI_DIRECT_RESTARTS_UNIT -> settings.connectionIssueWifiDirectRestartsUnitAtEpochMs = atEpochMs
                     ConnectionIssue.WIFI_RADIO_OFF -> settings.connectionIssueWifiRadioOffAtEpochMs = atEpochMs
                     ConnectionIssue.VIDEO_LINK_TOO_SLOW -> settings.connectionIssueVideoLinkTooSlowAtEpochMs = atEpochMs
                     ConnectionIssue.FIVE_GHZ_CHANNEL_REFUSED -> settings.connectionIssueFiveGhzChannelRefusedAtEpochMs = atEpochMs
                     ConnectionIssue.HEADUNIT_SERVER_NOT_ANSWERING -> settings.connectionIssueHeadUnitServerDeafAtEpochMs = atEpochMs
+                    ConnectionIssue.AA_LACKS_PROJECTION_ROLE -> settings.connectionIssueAaProjectionRoleAtEpochMs = atEpochMs
                     ConnectionIssue.HANDS_FREE_HELD_ELSEWHERE -> settings.connectionIssueHandsFreeHeldAtEpochMs = atEpochMs
                     ConnectionIssue.HANDS_FREE_RECORD_REFUSED -> settings.connectionIssueHandsFreeRecordRefusedAtEpochMs = atEpochMs
+                    ConnectionIssue.PHONE_REFUSED_HANDS_FREE -> settings.connectionIssuePhoneRefusedHandsFreeAtEpochMs = atEpochMs
                     ConnectionIssue.PHONE_HOLDS_STALE_ENDPOINT -> settings.connectionIssueStaleEndpointAtEpochMs = atEpochMs
                     ConnectionIssue.HOME_WIFI_REJOINED_BESIDE_GROUP -> settings.connectionIssueHomeWifiRejoinedAtEpochMs = atEpochMs
                     ConnectionIssue.STALE_USB_ACCESSORY -> settings.connectionIssueStaleUsbAccessoryAtEpochMs = atEpochMs

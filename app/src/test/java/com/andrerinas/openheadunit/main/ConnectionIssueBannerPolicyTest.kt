@@ -150,7 +150,11 @@ class ConnectionIssueBannerPolicyTest {
         for (transport in NativeTransport.values()) {
             assertEquals(
                 transport.name,
-                setOf(ConnectionIssue.HEADUNIT_SERVER_NOT_ANSWERING, ConnectionIssue.STALE_USB_ACCESSORY),
+                setOf(
+                    ConnectionIssue.HEADUNIT_SERVER_NOT_ANSWERING,
+                    ConnectionIssue.AA_LACKS_PROJECTION_ROLE,
+                    ConnectionIssue.STALE_USB_ACCESSORY
+                ),
                 ConnectionIssueBannerPolicy.relevantNow(3, transport, wirelessSelected = false)
             )
         }
@@ -164,7 +168,11 @@ class ConnectionIssueBannerPolicyTest {
             for (transport in NativeTransport.values()) {
                 assertEquals(
                     "mode=$mode transport=$transport",
-                    setOf(ConnectionIssue.HEADUNIT_SERVER_NOT_ANSWERING, ConnectionIssue.STALE_USB_ACCESSORY),
+                    setOf(
+                    ConnectionIssue.HEADUNIT_SERVER_NOT_ANSWERING,
+                    ConnectionIssue.AA_LACKS_PROJECTION_ROLE,
+                    ConnectionIssue.STALE_USB_ACCESSORY
+                ),
                     ConnectionIssueBannerPolicy.relevantNow(
                         mode = mode, transport = transport, wirelessSelected = true
                     )
@@ -203,6 +211,42 @@ class ConnectionIssueBannerPolicyTest {
     }
 
     @Test
+    fun `the local hotspot swaps the two system hotspot records for its own`() {
+        val local = ConnectionIssueBannerPolicy.relevantNow(3, NativeTransport.HOTSPOT, true, localHotspot = true)
+        assertTrue(ConnectionIssue.LOCAL_HOTSPOT_FAILED in local)
+        assertFalse(ConnectionIssue.HOTSPOT_CONFIG_UNREADABLE in local)
+        assertFalse(ConnectionIssue.HOTSPOT_NOT_RUNNING in local)
+        assertTrue(ConnectionIssue.BLUETOOTH_SENT_NO_DATA in local)
+    }
+
+    @Test
+    fun `the system hotspot keeps both system records and not the local one`() {
+        val system = ConnectionIssueBannerPolicy.relevantNow(3, NativeTransport.HOTSPOT, true, localHotspot = false)
+        assertTrue(ConnectionIssue.HOTSPOT_CONFIG_UNREADABLE in system)
+        assertTrue(ConnectionIssue.HOTSPOT_NOT_RUNNING in system)
+        assertFalse(ConnectionIssue.LOCAL_HOTSPOT_FAILED in system)
+        assertFalse(ConnectionIssue.LOCAL_HOTSPOT_FAILED in ConnectionIssueBannerPolicy.relevantNow(3, NativeTransport.HOTSPOT, true))
+    }
+
+    @Test
+    fun `WiFi Direct shows no hotspot record whichever source is set`() {
+        for (local in listOf(false, true)) {
+            val relevant = ConnectionIssueBannerPolicy.relevantNow(3, NativeTransport.WIFI_DIRECT, true, localHotspot = local)
+            assertFalse(ConnectionIssue.LOCAL_HOTSPOT_FAILED in relevant)
+            assertFalse(ConnectionIssue.HOTSPOT_CONFIG_UNREADABLE in relevant)
+            assertFalse(ConnectionIssue.HOTSPOT_NOT_RUNNING in relevant)
+        }
+    }
+
+    @Test
+    fun `a typed hotspot name and password do not hide the local hotspot record`() {
+        assertFalse(
+            ConnectionIssue.LOCAL_HOTSPOT_FAILED in
+                ConnectionIssueBannerPolicy.remedyApplied("OHU-TEST", "testtest1234", "AA:BB:CC:DD:EE:FF")
+        )
+    }
+
+    @Test
     fun `only the hotspot route can be blocked by there being no access point`() {
         // WiFi Direct hosts its own group, so "no access point" cannot be why it failed.
         assertTrue(
@@ -237,6 +281,19 @@ class ConnectionIssueBannerPolicyTest {
         )
         assertFalse(
             ConnectionIssue.WIFI_DIRECT_STACK_CYCLED in
+                ConnectionIssueBannerPolicy.relevantNow(3, NativeTransport.HOTSPOT, true)
+        )
+    }
+
+    @Test
+    fun `only the WiFi Direct route can restart the unit`() {
+        // Moving to the hotspot is the remedy, so the banner leaves with the transport.
+        assertTrue(
+            ConnectionIssue.WIFI_DIRECT_RESTARTS_UNIT in
+                ConnectionIssueBannerPolicy.relevantNow(3, NativeTransport.WIFI_DIRECT, true)
+        )
+        assertFalse(
+            ConnectionIssue.WIFI_DIRECT_RESTARTS_UNIT in
                 ConnectionIssueBannerPolicy.relevantNow(3, NativeTransport.HOTSPOT, true)
         )
     }
@@ -382,11 +439,34 @@ class ConnectionIssueBannerPolicyTest {
     }
 
     @Test
+    fun `the projection role record is relevant on every route and has no remedy`() {
+        for (wireless in listOf(false, true)) {
+            for (mode in 0..3) {
+                for (transport in NativeTransport.values()) {
+                    assertTrue(
+                        "wireless=$wireless mode=$mode transport=$transport",
+                        ConnectionIssue.AA_LACKS_PROJECTION_ROLE in
+                            ConnectionIssueBannerPolicy.relevantNow(mode, transport, wireless)
+                    )
+                }
+            }
+        }
+        assertFalse(
+            ConnectionIssue.AA_LACKS_PROJECTION_ROLE in
+                ConnectionIssueBannerPolicy.remedyApplied("a name", "a password", "02:00:00:00:00:01", "02:00:00:00:00:02")
+        )
+        assertFalse(
+            ConnectionIssue.AA_LACKS_PROJECTION_ROLE in
+                ConnectionIssueBannerPolicy.remedyApplied("", "", null)
+        )
+    }
+
+    @Test
     fun `every issue is relevant on some route`() {
         // The same guard as `every issue can be shown`: a condition no route claims would be
         // recorded on the connection path and then never shown to anybody.
         val everRelevant = NativeTransport.values()
-            .flatMap { ConnectionIssueBannerPolicy.relevantNow(3, it, true) }
+            .flatMap { t -> listOf(false, true).flatMap { ConnectionIssueBannerPolicy.relevantNow(3, t, true, localHotspot = it) } }
             .toSet()
         for (issue in ConnectionIssue.values()) assertTrue(issue.name, issue in everRelevant)
     }

@@ -2,9 +2,11 @@ package com.andrerinas.openheadunit.utils
 
 import android.app.Activity
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -13,6 +15,8 @@ import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.AppComponent
 import com.andrerinas.openheadunit.aap.AapTransport
 import com.andrerinas.openheadunit.aap.AudioSessionConfig
+import com.andrerinas.openheadunit.aap.GalProfile
+import com.andrerinas.openheadunit.aap.galTestContract
 import com.andrerinas.openheadunit.aap.protocol.Channel
 import com.andrerinas.openheadunit.aap.protocol.messages.ServiceDiscoveryResponse
 import com.andrerinas.openheadunit.aap.protocol.proto.Control
@@ -35,6 +39,7 @@ import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
@@ -199,19 +204,19 @@ class SystemUIInsetsTest {
         width: Int = 1000,
         height: Int = 600,
         resolution: Settings.Resolution = Settings.Resolution._1280x720,
+        fitMode: Settings.VideoFitMode = Settings.VideoFitMode.FILL,
     ): Settings {
         val activity = controller.get()
         val settings = Settings(activity).apply {
             screenOrientation = Settings.ScreenOrientation.LANDSCAPE
             fullscreenMode = Settings.FullscreenMode.IMMERSIVE
             viewMode = Settings.ViewMode.SURFACE
-            forcedScale = true
-            videoFitMode = Settings.VideoFitMode.FILL
+            videoFitMode = fitMode
             resolutionId = resolution.id
             dpiPixelDensity = 160
             pixelAspectRatioE4 = 10000
             narrowBandProfileCap = false
-            videoProfileStarvationCap = false
+            videoProfileStarvationCapStored = false
             enableRotary = true
             insetLeft = 0
             insetTop = 0
@@ -286,7 +291,10 @@ class SystemUIInsetsTest {
             else checkNotNull(lastTransport) { "No prior transport for a repeated response" }
         lastTransport = responseTransport
         val settings = App.provide(projectionContext).settings
-        val message = ServiceDiscoveryResponse(projectionContext, AudioSessionConfig.from(settings), responseTransport)
+        val message = ServiceDiscoveryResponse(
+            projectionContext, AudioSessionConfig.from(settings), responseTransport,
+            galTestContract(GalProfile.COMPATIBILITY),
+        )
         return message.parse(Control.ServiceDiscoveryResponse.newBuilder()).build()
     }
 
@@ -319,8 +327,8 @@ class SystemUIInsetsTest {
 
     private fun assertProjection(left: Int, top: Int, right: Int, bottom: Int) {
         assertGeometry(left, top, right, bottom)
-        assertEquals(child.width, child.layoutParams.width)
-        assertEquals(child.height, child.layoutParams.height)
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, child.layoutParams.width)
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, child.layoutParams.height)
         assertEquals(child.width, HeadUnitScreenConfig.getUsableWidth())
         assertEquals(child.height, HeadUnitScreenConfig.getUsableHeight())
         val point = TouchCoordinateMapper.map(
@@ -382,11 +390,32 @@ class SystemUIInsetsTest {
         HeadUnitScreenConfig.updateSurfaceDimensions(960, 500)
         dispatch(insets(cutout = Insets.NONE))
         completeFrame()
-        assertEquals(960, child.layoutParams.width)
-        assertEquals(500, child.layoutParams.height)
+        assertEquals(960, HeadUnitScreenConfig.getUsableWidth())
+        assertEquals(500, HeadUnitScreenConfig.getUsableHeight())
 
         dispatch(insets(navigation = Insets.of(0, 0, 42, 0), cutout = Insets.NONE))
         assertProjection(0, 24, 42, 0)
+    }
+
+    // A head unit that reconnects behind the keyguard lays this window out for a moment in the
+    // keyguard's portrait. That frame is not the projection and must not become its canvas.
+    @Test
+    fun `a window laid out behind the keyguard is not the projection canvas`() {
+        prepareProjection()
+        applyProjection(Settings.FullscreenMode.NONE)
+        val keyguard = shadowOf(root.context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager)
+        keyguard.setKeyguardLocked(true)
+        try {
+            dispatch(insets(cutout = Insets.NONE))
+            completeFrame()
+            assertEquals(1000, HeadUnitScreenConfig.getUsableWidth())
+            assertEquals(600, HeadUnitScreenConfig.getUsableHeight())
+        } finally {
+            keyguard.setKeyguardLocked(false)
+        }
+        // Unlocked, the same window is the projection again and is measured as usual.
+        dispatch(insets(cutout = Insets.NONE))
+        assertProjection(0, 24, 0, 48)
     }
 
     @Test
@@ -470,8 +499,9 @@ class SystemUIInsetsTest {
             content.layout(0, 0, 1000, 600)
             completeFrame()
             scaleProjection()
-            assertEquals(1000, child.layoutParams.width)
-            assertEquals(528, child.layoutParams.height)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, child.layoutParams.width)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, child.layoutParams.height)
+            assertEquals(1000, HeadUnitScreenConfig.getUsableWidth())
             assertEquals(528, HeadUnitScreenConfig.getUsableHeight())
         } finally {
             other.pause().stop().destroy()
@@ -500,8 +530,8 @@ class SystemUIInsetsTest {
             assertEquals(500, HeadUnitScreenConfig.getUsableHeight())
             dispatch(insets(cutout = Insets.NONE))
             completeFrame()
-            assertEquals(960, child.layoutParams.width)
-            assertEquals(500, child.layoutParams.height)
+            assertEquals(960, HeadUnitScreenConfig.getUsableWidth())
+            assertEquals(500, HeadUnitScreenConfig.getUsableHeight())
         } finally {
             other.pause().stop().destroy()
         }
@@ -563,8 +593,8 @@ class SystemUIInsetsTest {
             dispatch(insets(cutout = Insets.NONE))
             assertWire(announce(), marginW = 0, marginH = 0, par = 10800)
             completeFrame()
-            assertEquals(960, child.width)
-            assertEquals(500, child.height)
+            assertEquals(960, HeadUnitScreenConfig.getUsableWidth())
+            assertEquals(500, HeadUnitScreenConfig.getUsableHeight())
             assertWire(announce(), marginW = 0, marginH = 0, par = 10800)
         }
     }
@@ -699,24 +729,23 @@ class SystemUIInsetsTest {
         completeFrame()
         assertEquals(960, HeadUnitScreenConfig.getUsableWidth())
         assertEquals(500, HeadUnitScreenConfig.getUsableHeight())
-        assertEquals(960, child.width)
-        assertEquals(500, child.height)
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, child.layoutParams.width)
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, child.layoutParams.height)
         assertWire(announce(), marginW = 0, marginH = 0, par = 10800)
     }
 
     @Test
     fun `queued surface from the old fitted view is discarded after the scaler lays out the new frame`() {
         prepareProjection()
-        applyProjection(Settings.FullscreenMode.NONE)
-        dispatch(insets(cutout = Insets.NONE))
         layoutRoot(1000, 600)
         assertEquals(600, child.height)
+        applyProjection(Settings.FullscreenMode.NONE)
+        dispatch(insets(cutout = Insets.NONE))
         SystemUI.measureProjectionSurface(root, child) {
             HeadUnitScreenConfig.updateSurfaceDimensions(1000, 600)
         }
 
-        // The root's first completed pass publishes 528 usable rows. Its scaler callback then
-        // requests the second layout, where the captured 600-row view no longer exists.
+        // Completing the pass lays out the padded 528-row view, so the captured 600-row sample is discarded.
         completeFrame()
         assertProjection(0, 24, 0, 48)
         assertEquals(528, child.height)
@@ -812,6 +841,26 @@ class SystemUIInsetsTest {
     }
 
     @Test
+    fun `returning to primary recomputes fit for the canvas changed during fallback`() {
+        prepareProjection(2400, 1080, Settings.Resolution._1920x1080)
+        val primary = primary(announce())
+        assertTrue(HeadUnitScreenConfig.adoptFallback())
+        completeFrame(2200, 1080)
+        val canvasWidth = HeadUnitScreenConfig.getUsableWidth()
+        val canvasHeight = HeadUnitScreenConfig.getUsableHeight()
+        val fit = ProjectionGeometryPolicy.fit(canvasWidth, canvasHeight, 1920, 1080)
+        var adjustedWidthAtRedraw = 0
+        HeadUnitScreenConfig.onFallbackAdopted = { adjustedWidthAtRedraw = HeadUnitScreenConfig.getAdjustedWidth() }
+        try {
+            assertTrue(HeadUnitScreenConfig.selectAnnouncedVideo(0, primary))
+            assertEquals(ProjectionGeometryPolicy.adjustedWidth(1920, fit.scaleFactor), adjustedWidthAtRedraw)
+            assertEquals(ProjectionGeometryPolicy.adjustedHeight(1080, fit.scaleFactor), HeadUnitScreenConfig.getAdjustedHeight())
+        } finally {
+            HeadUnitScreenConfig.onFallbackAdopted = null
+        }
+    }
+
+    @Test
     fun `retired activity layout cannot overwrite the new projection window`() {
         val other = Robolectric.buildActivity(Activity::class.java).setup()
         try {
@@ -845,5 +894,22 @@ class SystemUIInsetsTest {
         } finally {
             other.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun `COVER enlarged surface at 720p on 1920x640 usable is ignored and keeps 0x293 margins`() {
+        prepareProjection(1920, 640, Settings.Resolution._1280x720, Settings.VideoFitMode.COVER)
+        assertEquals(1920, HeadUnitScreenConfig.getUsableWidth())
+        assertEquals(640, HeadUnitScreenConfig.getUsableHeight())
+        assertEquals(0, HeadUnitScreenConfig.getWidthMargin())
+        assertEquals(293, HeadUnitScreenConfig.getHeightMargin())
+
+        // Below API 24, ProjectionViewScaler resizes SurfaceView by layout to ~1920x1080 in COVER mode.
+        // That surface callback must not overwrite the 1920x640 usable canvas or zero the margins.
+        assertFalse(HeadUnitScreenConfig.updateSurfaceDimensions(1920, 1080))
+        assertEquals(1920, HeadUnitScreenConfig.getUsableWidth())
+        assertEquals(640, HeadUnitScreenConfig.getUsableHeight())
+        assertEquals(0, HeadUnitScreenConfig.getWidthMargin())
+        assertEquals(293, HeadUnitScreenConfig.getHeightMargin())
     }
 }

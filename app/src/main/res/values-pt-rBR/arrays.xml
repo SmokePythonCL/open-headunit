@@ -9,6 +9,7 @@
         <item>Sinal dos faróis do carro (ILL+)</item>
         <item>Localização (por área)</item>
         <item>Automático (Sistema)</item>
+        <item>System theme signal</item>
 </string-array>
 
     <string-array name="app_theme">        <item>Automático (Sistema)</item>
@@ -21,6 +22,7 @@
         <item>Brilho da tela</item>
         <item>Sinal dos faróis do carro (ILL+)</item>
         <item>Localização (por área)</item>
+        <item>System theme signal</item>
 </string-array>
 
     <string-array name="screen_orientation">

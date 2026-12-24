@@ -43,6 +43,120 @@ class WppHandshakeSessionTest {
         assertEquals(WppStage.DONE, s.stage)
     }
 
+    // --- "Always": a gated session holds for a pick ---------------------------------------
+
+    private fun gated(versionNegotiated: Boolean = false) =
+        WppHandshakeSession(gatesOnPick = true, versionNegotiated = versionNegotiated)
+
+    private fun gatedAwaitingPick(): WppHandshakeSession =
+        gated().also { it.on(WppEvent.SocketReady); it.on(msg(WppMessageType.VERSION_RESPONSE)) }
+
+    @Test fun `a gated session waits for a pick after type 5`() {
+        val s = gated()
+        s.on(WppEvent.SocketReady)
+        s.on(WppEvent.CredentialsReady)
+        assertEquals(listOf(WppAction.AwaitPick), s.on(msg(WppMessageType.VERSION_RESPONSE)))
+        assertEquals(WppStage.AWAIT_PICK, s.stage)
+    }
+
+    @Test fun `a gated session waits for a pick after the version timeout`() {
+        val s = gated()
+        s.on(WppEvent.SocketReady)
+        s.on(WppEvent.CredentialsReady)
+        assertEquals(listOf(WppAction.AwaitPick), s.on(WppEvent.StageTimeout))
+        assertEquals(WppStage.AWAIT_PICK, s.stage)
+    }
+
+    @Test fun `a negotiated gated session starts in AWAIT_PICK`() {
+        val s = gated(versionNegotiated = true)
+        assertEquals(listOf(WppAction.AwaitPick), s.on(WppEvent.SocketReady))
+        assertEquals(WppStage.AWAIT_PICK, s.stage)
+    }
+
+    @Test fun `AWAIT_PICK ends after PICK_HOLD_MS with no message sent`() {
+        val s = gatedAwaitingPick()
+        assertEquals(WppHandshakeSession.PICK_HOLD_MS, s.currentStageTimeoutMs())
+        val actions = s.on(WppEvent.StageTimeout)
+        assertEquals(WppStage.FAILED, s.stage)
+        assertTrue(actions.single() is WppAction.Fail)
+    }
+
+    @Test fun `Picked leaves AWAIT_PICK with the start request when credentials are latched`() {
+        val s = gated()
+        s.on(WppEvent.SocketReady)
+        s.on(WppEvent.CredentialsReady)
+        s.on(msg(WppMessageType.VERSION_RESPONSE))
+        assertEquals(listOf(WppAction.SendStartRequest), s.on(WppEvent.Picked))
+        assertEquals(WppStage.AWAIT_INFO_REQUEST, s.stage)
+    }
+
+    @Test fun `Picked without credentials waits for them`() {
+        val s = gatedAwaitingPick()
+        assertEquals(emptyList<WppAction>(), s.on(WppEvent.Picked))
+        assertEquals(WppStage.AWAIT_CREDENTIALS, s.stage)
+        assertEquals(listOf(WppAction.SendStartRequest), s.on(WppEvent.CredentialsReady))
+    }
+
+    @Test fun `Picked before type 5 sends nothing`() {
+        val s = gated()
+        s.on(WppEvent.SocketReady)
+        assertEquals(emptyList<WppAction>(), s.on(WppEvent.Picked))
+        assertEquals(WppStage.AWAIT_VERSION, s.stage)
+    }
+
+    @Test fun `a phone picked on its type 5 never enters AWAIT_PICK`() {
+        val s = gated()
+        s.on(WppEvent.SocketReady)
+        s.on(WppEvent.CredentialsReady)
+        s.on(WppEvent.Picked)
+        assertEquals(listOf(WppAction.SendStartRequest), s.on(msg(WppMessageType.VERSION_RESPONSE)))
+        assertEquals(WppStage.AWAIT_INFO_REQUEST, s.stage)
+    }
+
+    @Test fun `PeerClosed in AWAIT_PICK ends the exchange`() {
+        val s = gatedAwaitingPick()
+        assertTrue(s.on(WppEvent.PeerClosed).single() is WppAction.Fail)
+        assertEquals(WppStage.FAILED, s.stage)
+    }
+
+    @Test fun `TcpSessionUp in AWAIT_PICK leaves as AWAIT_VERSION does`() {
+        val s = gatedAwaitingPick()
+        assertEquals(listOf(WppAction.CompleteSuccess), s.on(WppEvent.TcpSessionUp))
+        assertEquals(WppStage.DONE, s.stage)
+    }
+
+    @Test fun `a gated session that gets type 2 first waits for a pick`() {
+        val s = gated()
+        s.on(WppEvent.SocketReady)
+        s.on(WppEvent.CredentialsReady)
+        assertEquals(listOf(WppAction.AwaitPick), s.on(msg(WppMessageType.INFO_REQUEST)))
+        assertEquals(WppStage.AWAIT_PICK, s.stage)
+    }
+
+    @Test fun `Picked after a latched type 2 sends type 1 and type 3 together`() {
+        val s = gated()
+        s.on(WppEvent.SocketReady)
+        s.on(WppEvent.CredentialsReady)
+        s.on(msg(WppMessageType.INFO_REQUEST))
+        assertEquals(listOf(WppAction.SendStartRequest, WppAction.SendInfoResponse), s.on(WppEvent.Picked))
+    }
+
+    @Test fun `a type 2 in AWAIT_PICK is latched, not answered`() {
+        val s = gatedAwaitingPick()
+        s.on(WppEvent.CredentialsReady)
+        assertEquals(emptyList<WppAction>(), s.on(msg(WppMessageType.INFO_REQUEST)))
+        assertEquals(WppStage.AWAIT_PICK, s.stage)
+        assertEquals(listOf(WppAction.SendStartRequest, WppAction.SendInfoResponse), s.on(WppEvent.Picked))
+    }
+
+    @Test fun `an ungated session keeps today's table`() {
+        val s = WppHandshakeSession(gatesOnPick = false)
+        s.on(WppEvent.SocketReady)
+        s.on(WppEvent.CredentialsReady)
+        assertEquals(listOf(WppAction.SendStartRequest), s.on(msg(WppMessageType.VERSION_RESPONSE)))
+        assertEquals(WppStage.AWAIT_INFO_REQUEST, s.stage)
+    }
+
     // --- opening the exchange -------------------------------------------------------------
 
     @Test
@@ -460,21 +574,28 @@ class WppHandshakeSessionTest {
     fun `each stage carries the deadline the caller should hold it to`() {
         val s = session()
         assertNull("nothing is out on the wire yet", s.currentStageTimeoutMs())
+        assertEquals(WppHandshakeSession.EXCHANGE_POLL_MS, s.pollStepMs())
 
         s.on(WppEvent.SocketReady)
         assertEquals(WppHandshakeSession.VERSION_RESPONSE_TIMEOUT_MS, s.currentStageTimeoutMs())
+        assertEquals(WppHandshakeSession.EXCHANGE_POLL_MS, s.pollStepMs())
 
         s.on(WppEvent.StageTimeout)
         assertNull("the credentials wait is bounded by the caller, not by us", s.currentStageTimeoutMs())
+        assertEquals(WppHandshakeSession.EXCHANGE_POLL_MS, s.pollStepMs())
 
         s.on(WppEvent.CredentialsReady)
         assertEquals(WppHandshakeSession.INFO_REQUEST_TIMEOUT_MS, s.currentStageTimeoutMs())
+        assertEquals(WppHandshakeSession.EXCHANGE_POLL_MS, s.pollStepMs())
 
         s.on(msg(WppMessageType.INFO_REQUEST))
         assertEquals(NativeHandoffPolicy.SETTLE_TIMEOUT_MS, s.currentStageTimeoutMs())
+        assertEquals(WppHandshakeSession.EXCHANGE_POLL_MS, s.pollStepMs())
 
         s.on(WppEvent.TcpSessionUp)
         assertNull("a finished handshake has no deadline", s.currentStageTimeoutMs())
+        assertEquals("a session that does not hold goes back to the exchange step",
+            WppHandshakeSession.EXCHANGE_POLL_MS, s.pollStepMs())
     }
 
     // --- holding the channel for the session ----------------------------------------------
@@ -497,6 +618,9 @@ class WppHandshakeSessionTest {
         assertEquals(WppStage.HOLDING, s.stage)
         assertFalse(s.isTerminal())
         assertNull("a held channel lasts as long as the session", s.currentStageTimeoutMs())
+        assertEquals(WppHandshakeSession.HOLDING_POLL_MS, s.pollStepMs())
+        // The phone checks a ping answer at its next ping, 1 s later: keep the step a quarter of it.
+        assertTrue(WppHandshakeSession.HOLDING_POLL_MS <= 250L)
     }
 
     @Test
@@ -507,6 +631,7 @@ class WppHandshakeSessionTest {
             assertEquals(listOf(WppAction.SendPingResponse), s.on(msg(WppMessageType.PING_REQUEST)))
         }
         assertEquals(WppStage.HOLDING, s.stage)
+        assertEquals(WppHandshakeSession.HOLDING_POLL_MS, s.pollStepMs())
     }
 
     @Test
@@ -533,6 +658,7 @@ class WppHandshakeSessionTest {
 
         assertEquals(listOf(WppAction.Release(peerClosed = true)), s.on(WppEvent.PeerClosed))
         assertTrue(s.isTerminal())
+        assertEquals(WppHandshakeSession.EXCHANGE_POLL_MS, s.pollStepMs())
         assertEquals(emptyList<WppAction>(), s.on(msg(WppMessageType.PING_REQUEST)))
     }
 
@@ -542,6 +668,7 @@ class WppHandshakeSessionTest {
 
         assertEquals(listOf(WppAction.Release(peerClosed = false)), s.on(WppEvent.SessionEnded))
         assertTrue(s.isTerminal())
+        assertEquals(WppHandshakeSession.EXCHANGE_POLL_MS, s.pollStepMs())
     }
 
     @Test
@@ -551,6 +678,7 @@ class WppHandshakeSessionTest {
 
         assertEquals(listOf(WppAction.CompleteSuccess), s.on(WppEvent.TcpSessionUp))
         assertEquals(WppStage.HOLDING, s.stage)
+        assertEquals(WppHandshakeSession.HOLDING_POLL_MS, s.pollStepMs())
         assertEquals(emptyList<WppAction>(), s.on(WppEvent.CredentialsReady))
     }
 
@@ -589,5 +717,98 @@ class WppHandshakeSessionTest {
             assertEquals(emptyList<WppAction>(), s.on(msg(WppMessageType.START_REQUEST)))
             assertEquals(before, s.stage)
         }
+    }
+
+    // --- the short bound after a join report (hotspot transport) --------------------------
+
+    private fun joinedSession(): WppHandshakeSession {
+        val s = WppHandshakeSession(joinedTimeoutMs = 8_000L)
+        s.on(WppEvent.SocketReady); s.on(WppEvent.StageTimeout); s.on(WppEvent.CredentialsReady)
+        s.on(msg(WppMessageType.INFO_REQUEST))
+        assertEquals(WppStage.SETTLING, s.stage)
+        return s
+    }
+
+    private fun afterSuccess(): WppHandshakeSession =
+        joinedSession().also { assertEquals(listOf(WppAction.AwaitSession), it.on(msg(WppMessageType.CONNECT_STATUS, 0))) }
+
+    @Test
+    fun `a success in settling gives joined with the short bound`() {
+        val s = afterSuccess()
+        assertEquals(WppStage.JOINED, s.stage)
+        assertEquals(8_000L, s.currentStageTimeoutMs())
+        assertTrue(s.awaitsSession)
+    }
+
+    @Test
+    fun `a success before Type 3 goes to settling and never joined`() {
+        val s = WppHandshakeSession(joinedTimeoutMs = 8_000L)
+        s.on(WppEvent.SocketReady); s.on(WppEvent.StageTimeout); s.on(WppEvent.CredentialsReady)
+        assertEquals(WppStage.AWAIT_INFO_REQUEST, s.stage)
+        assertEquals(emptyList<WppAction>(), s.on(msg(WppMessageType.CONNECT_STATUS, 0)))
+        assertEquals(WppStage.SETTLING, s.stage)
+        assertEquals(listOf(WppAction.ExtendSettle), s.on(msg(WppMessageType.CONNECT_STATUS, 0)))
+        assertEquals(WppStage.SETTLING, s.stage)
+    }
+
+    @Test
+    fun `a settle timeout in joined resumes the poke and fails`() {
+        val s = afterSuccess()
+        assertEquals(listOf(WppAction.ResumePoke), s.on(WppEvent.SettleTimeout))
+        assertEquals(WppStage.FAILED, s.stage)
+    }
+
+    @Test
+    fun `a landing in joined completes and holds`() {
+        val s = WppHandshakeSession(holdsChannel = true, joinedTimeoutMs = 8_000L)
+        s.on(WppEvent.SocketReady); s.on(WppEvent.StageTimeout); s.on(WppEvent.CredentialsReady)
+        s.on(msg(WppMessageType.INFO_REQUEST)); s.on(msg(WppMessageType.CONNECT_STATUS, 0))
+        assertEquals(listOf(WppAction.CompleteSuccess), s.on(WppEvent.TcpSessionUp))
+        assertEquals(WppStage.HOLDING, s.stage)
+    }
+
+    @Test
+    fun `a second success in joined gives nothing and keeps the bound`() {
+        val s = afterSuccess()
+        assertEquals(emptyList<WppAction>(), s.on(msg(WppMessageType.CONNECT_STATUS, 0)))
+        assertEquals(WppStage.JOINED, s.stage)
+        assertEquals(8_000L, s.currentStageTimeoutMs())
+    }
+
+    @Test
+    fun `a failed Type 6 in joined is a refused join and a failed Type 7 is not`() {
+        val six = afterSuccess().on(msg(WppMessageType.CONNECT_STATUS, -1))
+        assertEquals(true, (six[0] as WppAction.Fail).joinRefused)
+        assertEquals(WppAction.ResumePoke, six[1])
+        val seven = afterSuccess().on(msg(WppMessageType.START_RESPONSE, -1))
+        assertEquals(false, (seven[0] as WppAction.Fail).joinRefused)
+        assertEquals(WppAction.ResumePoke, seven[1])
+    }
+
+    @Test
+    fun `a Type 2 in joined sends the credentials again and settles with the 45 s bound`() {
+        val s = afterSuccess()
+        assertEquals(listOf(WppAction.SendInfoResponse), s.on(msg(WppMessageType.INFO_REQUEST)))
+        assertEquals(WppStage.SETTLING, s.stage)
+        assertEquals(NativeHandoffPolicy.SETTLE_TIMEOUT_MS, s.currentStageTimeoutMs())
+    }
+
+    @Test
+    fun `a withdrawn network fails joined and a ping is echoed without a stage change`() {
+        val s = afterSuccess()
+        assertEquals(listOf(WppAction.SendPingResponse), s.on(msg(WppMessageType.PING_REQUEST)))
+        assertEquals(WppStage.JOINED, s.stage)
+        val out = s.on(WppEvent.NetworkWithdrawn)
+        assertTrue(out[0] is WppAction.Fail)
+        assertEquals(WppAction.ResumePoke, out[1])
+        assertEquals(WppStage.FAILED, s.stage)
+    }
+
+    @Test
+    fun `with no value a success extends settling as before`() {
+        val s = settledSession()
+        assertEquals(listOf(WppAction.ExtendSettle), s.on(msg(WppMessageType.CONNECT_STATUS, 0)))
+        assertEquals(WppStage.SETTLING, s.stage)
+        assertTrue(s.awaitsSession)
     }
 }

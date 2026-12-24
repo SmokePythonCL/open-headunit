@@ -38,6 +38,8 @@ import com.andrerinas.openheadunit.aap.NativeTransport
 import com.andrerinas.openheadunit.aap.ProjectionWatchdogPolicy
 import com.andrerinas.openheadunit.app.BaseActivity
 import com.andrerinas.openheadunit.app.BtAutoStartRearmPolicy
+import com.andrerinas.openheadunit.app.ProjectionRaiseGate
+import com.andrerinas.openheadunit.app.ProjectionCoverPolicy
 import com.andrerinas.openheadunit.connection.CommManager
 import com.andrerinas.openheadunit.connection.ConnectionNetworkDetail
 import com.andrerinas.openheadunit.connection.ConnectionNetworkDetailPolicy
@@ -52,10 +54,12 @@ import com.andrerinas.openheadunit.utils.CarLauncherManager
 import com.andrerinas.openheadunit.utils.OnboardingLauncherPolicy
 import com.andrerinas.openheadunit.utils.ConnectionIssue
 import com.andrerinas.openheadunit.utils.ConnectionIssues
+import com.andrerinas.openheadunit.utils.DisplayTargets
 import android.content.res.Configuration
 import com.andrerinas.openheadunit.utils.Settings
 import android.os.SystemClock
 import com.andrerinas.openheadunit.connection.wifi.WifiLauncherMode
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.LocalHotspotPolicy
 import com.andrerinas.openheadunit.utils.SystemUI
 import com.andrerinas.openheadunit.utils.ToastUtils
 import com.bumptech.glide.request.target.CustomTarget
@@ -104,7 +108,12 @@ class MainActivity : BaseActivity() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
             if (intent.action == "com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES") {
                 AppLog.i("MainActivity: Received finish request. Closing.")
-                finishAffinity()
+                if (ExitActionPolicy.removeFromRecents(App.provide(this@MainActivity).settings.exitStopsEverything) &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    finishAndRemoveTask()
+                } else {
+                    finishAffinity()
+                }
             }
         }
     }
@@ -149,9 +158,12 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    private var userLeftDeliberately = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         requestedOrientation = Settings(this).screenOrientation.androidOrientation
         super.onCreate(savedInstanceState)
+        ProjectionRaiseGate.noteOurScreenInFront()
 
         applyTurnScreenOn(intent)
         logLaunchSource()
@@ -213,7 +225,7 @@ class MainActivity : BaseActivity() {
                 ContextCompat.getColor(this, R.color.extreme_dark_background)
             )
         }
-        applyCustomHomeBackground()
+        applyWindowBackground()
 
         val appSettings = Settings(this)
         requestedOrientation = appSettings.screenOrientation.androidOrientation
@@ -231,10 +243,6 @@ class MainActivity : BaseActivity() {
                 AppLog.i("MainActivity: the app is the home app with launcher mode not stored yet, storing car launcher mode")
             }
         }
-
-        // Start main service immediately to handle connections and wireless server
-        val serviceIntent = Intent(this, AapService::class.java)
-        ContextCompat.startForegroundService(this, serviceIntent)
 
         setFullscreen()
 
@@ -268,9 +276,15 @@ class MainActivity : BaseActivity() {
 
         val launchSource = if (savedInstanceState == null) intent?.getStringExtra(EXTRA_LAUNCH_SOURCE) else null
 
-        if (launchSource == "USB auto-start") {
+        if (ServiceStartPolicy.waitsForFirstFrame(launchSource, AapService.instance != null)) {
+            armDeferredServiceStart()
+        } else {
+            startPlainService()
+        }
+
+        if (launchSource == LAUNCH_SOURCE_USB) {
             findViewById<View>(R.id.splash_overlay)?.visibility = View.GONE
-            beginAutoConnect("USB auto-start", ConnectionUiMode.OVERLAY)
+            beginUsbAutoConnect()
         } else if (launchSource == LAUNCH_SOURCE_BLUETOOTH) {
             // The connect pill and the Self Mode launch are raised from handleLaunchIntent, so a
             // warm activity handed the same intent behaves the same way.
@@ -370,6 +384,22 @@ class MainActivity : BaseActivity() {
         // null) so a stale value from a prior attempt can't leak across.
         AapProjectionActivity.pendingStatusText = customStatusText
         showAutoConnectUi()
+    }
+
+    /**
+     * A plugged-in phone opened the app: the loading screen goes up at once, not the home (#808).
+     *
+     * For the two places a launch arrives, not for [handleLaunchIntent]: a recreated activity runs
+     * that again with the intent it was first opened with, long after the phone was plugged in.
+     */
+    private fun beginUsbAutoConnect() {
+        if (autoConnectInProgress && !App.provide(this).commManager.isConnected &&
+            AutoConnectAttemptPolicy.usbLaunchReplaces(autoConnectMode)
+        ) {
+            AppLog.i("Auto-connect: a phone was plugged in, replacing the attempt in the status pill")
+            endAutoConnect(success = false)
+        }
+        beginAutoConnect(LAUNCH_SOURCE_USB, ConnectionUiMode.OVERLAY)
     }
 
     /**
@@ -580,11 +610,16 @@ class MainActivity : BaseActivity() {
     private fun applyPillTitle(stage: ConnectionStage?): StatusPillPolicy.Title {
         val title = stage?.let {
             StatusPillPolicy.title(it, autoConnectInProgress, hasCustomText = autoConnectStatusText != null)
-        } ?: StatusPillPolicy.Title.STARTING
+        } ?: if (autoConnectStatusText != null) StatusPillPolicy.Title.CUSTOM else StatusPillPolicy.Title.STARTING
+        val startingFallback = if (App.provide(this).settings.showsAndroidAuto()) {
+            R.string.android_auto_starting
+        } else {
+            R.string.carplay_connecting
+        }
         findViewById<TextView>(R.id.auto_connect_pill_text)?.text = when (title) {
             StatusPillPolicy.Title.CUSTOM -> autoConnectStatusText
             StatusPillPolicy.Title.STEP -> stage?.let { getString(it.label) }
-            StatusPillPolicy.Title.STARTING -> getString(R.string.android_auto_starting)
+            StatusPillPolicy.Title.STARTING -> getString(startingFallback)
         }
         findViewById<View>(R.id.auto_connect_pill_spinner)?.visibility =
             if (title == StatusPillPolicy.Title.STEP) View.GONE else View.VISIBLE
@@ -628,6 +663,13 @@ class MainActivity : BaseActivity() {
                 App.provide(this@MainActivity).commManager.connectionState.collect {
                     renderStagePill(ConnectionStageTracker.stage.value)
                 }
+            }
+        }
+        // A refusal is found while this screen is up and the phone is being asked again, so the
+        // reason cannot wait for the next resume.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ConnectionIssues.changes.collect { updateConnectionIssueBanner() }
             }
         }
     }
@@ -840,7 +882,12 @@ class MainActivity : BaseActivity() {
         // Falls back to the default "Android Auto is starting…" when no override
         // is set. Both the default and custom-media text overlays share the same
         // string so the wording stays consistent regardless of media presence.
-        val statusText = autoConnectStatusText ?: getString(R.string.android_auto_starting)
+        val defaultStartingRes = if (App.provide(this).settings.showsAndroidAuto()) {
+            R.string.android_auto_starting
+        } else {
+            R.string.carplay_connecting
+        }
+        val statusText = autoConnectStatusText ?: getString(defaultStartingRes)
         findViewById<android.widget.TextView>(R.id.auto_connect_loading_default_text)?.text = statusText
         findViewById<android.widget.TextView>(R.id.auto_connect_loading_custom_text)?.text = statusText
 
@@ -1109,6 +1156,7 @@ class MainActivity : BaseActivity() {
         }
         applyTurnScreenOn(intent)
         handleLaunchIntent(intent)
+        if (intent.getStringExtra(EXTRA_LAUNCH_SOURCE) == LAUNCH_SOURCE_USB) beginUsbAutoConnect()
     }
 
     /**
@@ -1192,6 +1240,7 @@ class MainActivity : BaseActivity() {
 
         if (intentAction == "com.andrerinas.openheadunit.ACTION_EXIT") {
             AppLog.i("MainActivity: Received exit action")
+            serviceStartPending = false
             val exitIntent = Intent(this, AapService::class.java).apply {
                 this.action = AapService.ACTION_STOP_SERVICE
             }
@@ -1257,6 +1306,7 @@ class MainActivity : BaseActivity() {
                 ContextCompat.startForegroundService(this, stopIntent)
             } else if (intentData?.scheme == "headunit" && intentData.host == "exit") {
                 AppLog.i("Received full exit intent via deep link")
+                serviceStartPending = false
                 val exitIntent = Intent(this, AapService::class.java).apply {
                     action = AapService.ACTION_STOP_SERVICE
                 }
@@ -1305,13 +1355,16 @@ class MainActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        isForeground = true
+        ProjectionRaiseGate.noteOurScreenInFront()
+        userLeftDeliberately = false
         SettingsActivity.onMainScreenResumed()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
         window.peekDecorView()?.let { v ->
             imm?.hideSoftInputFromWindow(v.windowToken, 0)
         }
         setFullscreen()
-        applyCustomHomeBackground()
+        applyWindowBackground()
 
         checkSetupFlow()
 
@@ -1320,12 +1373,23 @@ class MainActivity : BaseActivity() {
         isOrientationReceiverRegistered = true
 
         // If an Android Auto session is active, bring the projection activity to front. As the
-        // unit's launcher the home is the base screen and the session keeps running behind it, so
-        // there the projection is opened from the main button. Without this, moving the projection
-        // to the background looked like it restarted the session two seconds later.
-        if (App.provide(this).commManager.isConnected && !App.isPiPActive &&
-            !AapProjectionActivity.isForeground && !CarLauncherManager.isDefaultLauncher(this)
+        // unit's launcher the home is the base screen and intentional backgrounding stays here;
+        // if a foreign app (e.g. OEM NTG / radio / reverse camera) covered projection and then
+        // returned via HOME, hand straight back to projection.
+        val sessionConnected = App.provide(this).commManager.isConnected
+        if (!sessionConnected) {
+            AapProjectionActivity.userMovedToHome = false
+            AapProjectionActivity.coveredByOtherApp = false
+        } else if (LauncherProjectionResumePolicy.shouldResumeOnMainResume(
+                isConnected = true,
+                isPiPActive = App.isPiPActive,
+                projectionForeground = AapProjectionActivity.isForeground,
+                isDefaultLauncher = CarLauncherManager.isDefaultLauncher(this),
+                userMovedToHome = AapProjectionActivity.userMovedToHome,
+                coveredByOtherApp = AapProjectionActivity.coveredByOtherApp
+            )
         ) {
+            AapProjectionActivity.coveredByOtherApp = false
             AppLog.i("MainActivity: Active session detected, bringing projection to front")
             bringProjectionToFront()
         }
@@ -1384,7 +1448,9 @@ class MainActivity : BaseActivity() {
                 relevant = ConnectionIssueBannerPolicy.relevantNow(
                     mode = settings.wifiConnectionMode.id,
                     transport = settings.nativeApStrategy,
-                    wirelessSelected = settings.showsWifi()
+                    wirelessSelected = settings.showsWifi(),
+                    localHotspot = LocalHotspotPolicy.source(Build.VERSION.SDK_INT, settings.useSystemHotspot) ==
+                        LocalHotspotPolicy.Source.LOCAL_ONLY
                 ),
                 remedyApplied = ConnectionIssueBannerPolicy.remedyApplied(
                     hotspotSsid = settings.hotspotSsid,
@@ -1410,12 +1476,15 @@ class MainActivity : BaseActivity() {
                 ConnectionIssue.BSSID_UNAVAILABLE -> R.string.connection_issue_banner_bssid
                 ConnectionIssue.HOTSPOT_CONFIG_UNREADABLE -> R.string.connection_issue_banner_hotspot_config
                 ConnectionIssue.HOTSPOT_NOT_RUNNING -> R.string.connection_issue_banner_hotspot_off
+                ConnectionIssue.LOCAL_HOTSPOT_FAILED -> R.string.connection_issue_banner_local_hotspot
                 ConnectionIssue.WIFI_DIRECT_GROUP_REFUSED ->
                     R.string.connection_issue_banner_wifi_direct_refused
                 ConnectionIssue.WIFI_DIRECT_STACK_CYCLED ->
                     R.string.connection_issue_banner_wifi_direct_cycled
                 ConnectionIssue.WIFI_DIRECT_STACK_STUCK ->
                     R.string.connection_issue_banner_wifi_direct_stuck
+                ConnectionIssue.WIFI_DIRECT_RESTARTS_UNIT ->
+                    R.string.connection_issue_banner_wifi_direct_restarts_unit
                 ConnectionIssue.WIFI_RADIO_OFF ->
                     R.string.connection_issue_banner_wifi_radio_off
                 ConnectionIssue.VIDEO_LINK_TOO_SLOW ->
@@ -1424,10 +1493,14 @@ class MainActivity : BaseActivity() {
                     R.string.connection_issue_banner_five_ghz_channel_refused
                 ConnectionIssue.HEADUNIT_SERVER_NOT_ANSWERING ->
                     R.string.connection_issue_banner_headunit_server_deaf
+                ConnectionIssue.AA_LACKS_PROJECTION_ROLE ->
+                    R.string.connection_issue_banner_aa_projection_role
                 ConnectionIssue.HANDS_FREE_HELD_ELSEWHERE ->
                     R.string.connection_issue_banner_hands_free_held
                 ConnectionIssue.HANDS_FREE_RECORD_REFUSED ->
                     R.string.connection_issue_banner_hands_free_record_refused
+                ConnectionIssue.PHONE_REFUSED_HANDS_FREE ->
+                    R.string.connection_issue_banner_phone_refused_hands_free
                 ConnectionIssue.PHONE_HOLDS_STALE_ENDPOINT ->
                     R.string.connection_issue_banner_stale_endpoint
                 ConnectionIssue.HOME_WIFI_REJOINED_BESIDE_GROUP ->
@@ -1498,12 +1571,16 @@ class MainActivity : BaseActivity() {
         val query = when (issue) {
             // The remedy is on the phone, so there is no row here to send anyone to.
             ConnectionIssue.HEADUNIT_SERVER_NOT_ANSWERING -> return
+            // No setting here reaches Android Auto's role.
+            ConnectionIssue.AA_LACKS_PROJECTION_ROLE -> return
             // The remedy is the cable.
             ConnectionIssue.STALE_USB_ACCESSORY -> return
             // The remedy is the other device's Bluetooth connection, which no setting here reaches.
             ConnectionIssue.HANDS_FREE_HELD_ELSEWHERE -> return
             // This unit's own Bluetooth stack refused the record. No row here changes its answer.
             ConnectionIssue.HANDS_FREE_RECORD_REFUSED -> return
+            // The remedy is one of the phone's other audio devices, which no setting here reaches.
+            ConnectionIssue.PHONE_REFUSED_HANDS_FREE -> return
             // The remedy is on the phone, and this unit is already applying the one it has.
             ConnectionIssue.PHONE_HOLDS_STALE_ENDPOINT -> return
             // The remedy is a WiFi restart: done here when root or local ADB allows, else the panel.
@@ -1525,8 +1602,10 @@ class MainActivity : BaseActivity() {
             ConnectionIssue.HOTSPOT_CONFIG_UNREADABLE ->
                 getString(R.string.connection_issue_remedy_hotspot_query)
             ConnectionIssue.HOTSPOT_NOT_RUNNING -> getString(R.string.auto_enable_hotspot)
+            ConnectionIssue.LOCAL_HOTSPOT_FAILED -> getString(R.string.use_system_hotspot)
             ConnectionIssue.WIFI_DIRECT_GROUP_REFUSED -> getString(R.string.native_ap_transport)
             ConnectionIssue.WIFI_DIRECT_STACK_CYCLED -> getString(R.string.native_ap_transport)
+            ConnectionIssue.WIFI_DIRECT_RESTARTS_UNIT -> getString(R.string.native_ap_transport)
             ConnectionIssue.WIFI_RADIO_OFF -> getString(R.string.native_ap_transport)
             ConnectionIssue.VIDEO_LINK_TOO_SLOW -> getString(R.string.fps_limit)
             ConnectionIssue.FIVE_GHZ_CHANNEL_REFUSED -> getString(R.string.wifi_direct_band)
@@ -1546,11 +1625,12 @@ class MainActivity : BaseActivity() {
      * gate exists for.
      */
     private fun bringProjectionToFront() {
+        if (!ProjectionRaiseGate.allows(ProjectionCoverPolicy.Trigger.HOME_SCREEN, opensProjection = true)) return
         val aapIntent = AapProjectionActivity.intent(this).apply {
             putExtra(AapProjectionActivity.EXTRA_FOCUS, true)
             addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        startActivity(aapIntent)
+        startActivity(aapIntent, DisplayTargets.projectionLaunchOptions(this, Settings(this)))
     }
 
     /** Lights the panel, and asks to lift a keyguard, for a service-raised launch; onPause clears it so a later resume does not. */
@@ -1562,8 +1642,45 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    private var serviceStartPending = false
+    private val deferredServiceStart = Runnable { runDeferredServiceStart() }
+
+    private fun startPlainService() {
+        ContextCompat.startForegroundService(this, Intent(this, AapService::class.java))
+    }
+
+    private fun runDeferredServiceStart() {
+        if (!serviceStartPending) return
+        serviceStartPending = false
+        if (ServiceStartPolicy.sendsDeferredStart(AapService.instance != null)) startPlainService()
+    }
+
+    /** The plain start runs at the first frame, after 3 s, on pause or on destroy, whichever is first. */
+    private fun armDeferredServiceStart() {
+        serviceStartPending = true
+        val decor = window.decorView
+        decor.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val observer = decor.viewTreeObserver
+                if (observer.isAlive) observer.removeOnPreDrawListener(this)
+                decor.post(deferredServiceStart)
+                return true
+            }
+        })
+        decor.postDelayed(deferredServiceStart, ServiceStartPolicy.FALLBACK_MS)
+    }
+
+    /** The next onPause is the user's own doing: not a foreign cover. */
+    override fun onUserLeaveHint() {
+        userLeftDeliberately = true
+        super.onUserLeaveHint()
+    }
+
     override fun onPause() {
         super.onPause()
+        isForeground = false
+        ProjectionRaiseGate.onPaused(this, "MainActivity", userLeftDeliberately)
+        runDeferredServiceStart()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setTurnScreenOn(false)
         if (isOrientationReceiverRegistered) {
             unregisterReceiver(orientationReceiver)
@@ -1612,6 +1729,9 @@ class MainActivity : BaseActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (isFinishing) ProjectionRaiseGate.noteGone("MainActivity")
+        window.decorView.removeCallbacks(deferredServiceStart)
+        runDeferredServiceStart()
         ActivityState.release(this, findViewById(R.id.auto_connect_loading_custom_image))
         if (isFinishReceiverRegistered) {
             unregisterReceiver(finishReceiver)
@@ -1631,26 +1751,18 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    fun applyCustomHomeBackground() {
-        findViewById<ImageView>(R.id.custom_home_background)?.let {
-            try { ActivityState.glide(this).clear(it) } catch (_: Exception) {}
-            it.setImageDrawable(null)
-            it.visibility = View.GONE
-        }
-        applyWindowBackground()
-    }
-
     companion object {
         private const val permissionRequestCode = 97
         @Volatile var hasRequestedPermissionsThisSession: Boolean = false
         const val EXTRA_LAUNCH_SOURCE = "launch_source"
         const val EXTRA_TURN_SCREEN_ON = "turn_screen_on"
         const val LAUNCH_SOURCE_BLUETOOTH = "Bluetooth auto-start"
+        const val LAUNCH_SOURCE_USB = "USB auto-start"
         const val EXTRA_SHOW_DRIVER_SELECTOR = "show_driver_selector"
 
         /** Launch sources that mean the app opened itself, with nobody necessarily watching. */
         private val AUTOMATIC_LAUNCH_SOURCES = setOf(
-            "Boot auto-start", "USB auto-start", "WiFi auto-start", LAUNCH_SOURCE_BLUETOOTH
+            "Boot auto-start", LAUNCH_SOURCE_USB, "WiFi auto-start", LAUNCH_SOURCE_BLUETOOTH
         )
 
         private const val STAGE_TEXT_ALPHA = 0.8f
@@ -1708,6 +1820,8 @@ class MainActivity : BaseActivity() {
          * and mistakenly treat a real failure as the initial state.
          */
         @Volatile var hasAdvancedToActiveState: Boolean = false
+
+        @Volatile var isForeground: Boolean = false
 
         const val ACTION_RECREATE_MAIN = "com.andrerinas.openheadunit.ACTION_RECREATE_MAIN"
     }

@@ -1,4 +1,100 @@
 # Changelog
+### 4.2.3 (unreleased)
+- Apple CarPlay (Wireless): fix AirPlay UDP socket bind on Android 4.4 (`DatagramSocket(InetSocketAddress(...))`), advertise the real Wi-Fi Direct channel on API 29+ (instead of hardcoded channel 36), and close dropped iAP2 sockets / keep the active Bluetooth link when phone and head unit dial simultaneously (`LinkChooser`) (#1483), thanks to @o-jcardenass
+- USB: when Connection mode is set to Wi-Fi only, no longer connect a phone plugged in solely to charge (#1503), thanks to @o-jcardenass
+- Native AA: in "Always" driver selection mode, strictly connect only the picked phone (gating ports 5299 and 5288 as well as Bluetooth, and fixing "Switch phone" for WPP sessions without a Bluetooth key) (#1467, fixes #1403), thanks to @o-jcardenass
+- Calls: support the newer `hzbhd` vendor Bluetooth call interface, keep radio cycling off `hzbhd` units, prevent an intentional app exit from being undone during a call, and bring Open Headunit back to the foreground on incoming ringing calls in Self Mode (#1429, fixes #1491), thanks to @o-jcardenass
+- Native AA: restore the fast WPP-over-TCP endpoint in hotspot mode and on pre-Android 10 Wi-Fi Direct units without a station link by falling back to 2412 MHz (2.4 GHz channel 1) when no group/station frequency is readable (#1486, refs #1476), thanks to @benzntech
+- Video: release video focus (`VIDEO_FOCUS_NATIVE`) cleanly when minimizing or exiting projection to the OEM launcher / app Home (`userMovedToHome`), instead of mistaking the Exit tap on `SurfaceView` for a phone-keyboard pop-up (#1490), thanks to @savaha
+- Wireless & Diagnostics: surface Google Location Accuracy (`NETWORK_PROVIDER`) background Wi-Fi scan diagnostics and guidance in Wi-Fi scan settings & logs (#1489), thanks to @savaha
+- Audio: clear held focus state and notify the phone on permanent external Android audio focus loss (`AUDIOFOCUS_LOSS`, e.g. switching to OEM FM radio), and re-request system audio focus cleanly when playback resumes (#1488), thanks to @savaha
+- Wi-Fi Direct: detect Android framework restarts caused by a head unit's broken Wi-Fi Direct stack (e.g. MT8163), explain it on a Home banner, and offer switching to Hotspot mode (#1463, fixes #1457), thanks to @o-jcardenass
+- Apple CarPlay: coordinate shared Wi-Fi Direct group startup/teardown with Native AA when Platform is set to Both (avoiding `BUSY` + `removeGroup()` contention), and never fall back to the open/passwordless station Wi-Fi during the Bluetooth iAP2 handshake (#1478)
+
+### 4.2.2
+- USB auto-start: show the loading screen immediately when plugging in a phone while Open Headunit is already open or in the background (handling `LAUNCH_SOURCE_USB` in `MainActivity.onNewIntent()`, replacing an automatic Bluetooth start pill if active) (#1477, fixes #808), thanks to @mark-alexander-hub
+- Exit: prevent `AapService.onTaskRemoved()` from restarting the foreground service during user-initiated shutdown (`finishAndRemoveTask()` with "Exit stops everything"), so no lingering notification stays in the shade (#1475, fixes #1458), thanks to @FasteryXD
+- Native Hotspot: keep the **Hotspot band** row visible on Android 8+ so selecting **5 GHz only** switches to the unit's system hotspot (since Android's local-only hotspot cannot choose a band), and accept `.pk8` / `.p8` key files in the CarPlay local identity picker, across all 26 locales (#1473), thanks to @mohammed-just
+- Apple CarPlay: add a built-in multi-select local file picker fallback (plus optional `ACTION_GET_CONTENT`) for importing certificate and key files on head units without `DocumentsUI` (e.g. Topway TS18), across all 26 locales (#1472, fixes #1471)
+- Audio: add an **Audio Routing** setting (Settings → Audio Streams, API 23+, across all 26 locales) with Android Automotive OS (`FEATURE_AUTOMOTIVE`) car audio usages (`USAGE_MEDIA`, `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE`, `USAGE_ASSISTANT`, `USAGE_ASSISTANCE_SONIFICATION`) for Android Auto and CarPlay; Automatic keeps legacy Android streams on standard head units (#1460), thanks to @gschuurman
+- Apple CarPlay Box: accept bare `1314:1521` Carlinkit CPC200-CCPA dongles (`Magic Communication Tec.` / `Auto Box`) reporting interface subclass `F0` as well as `FF` (#1469), thanks to @iangabrielsanchez
+- Native AA (ZBT): keep watching the ZXW / Zlink Bluetooth module (`127.0.0.1:3152`) after a session ends so reconnecting the phone in the head unit's Bluetooth app automatically restarts Android Auto (#1465), thanks to @Pyro1992
+- Apple CarPlay: add a dedicated CarPlay DPI setting (`carplay-dpi`, independent from Android Auto DPI) for Native CarPlay and USB CarPlay boxes, with quick Small / Medium / Large / Auto presets and collapsible slider/input in both Settings → Graphic → DPI and the Setup Wizard across all 26 locales (#1464), thanks to @o-jcardenass for testing and edge-case fixes
+- Apple CarPlay: support Native CarPlay down to Android 4.2 (API 17, via libusb) and add Wireless CarPlay over the head unit's own hotspot as a second wireless transport alongside Wi-Fi Direct (#1446), thanks to @o-jcardenass
+- Dark mode: support the "System theme signal" (e.g. BAIC BJ30 / BJ30E `key_c52x_skin` or custom key) for Android Auto and Native CarPlay night mode as well (#1462), thanks to @V-Ad
+- Settings: preserve the current scroll position and active category in the Settings list after saving a theme change (#1461), thanks to @V-Ad
+
+### 4.2.1
+- Exit: clear all remaining Open Headunit notifications (`NotificationManager.cancelAll()`) on service shutdown so no stale notification stays in the shade when exiting (fixes #1458), thanks to @FasteryXD
+- TS / Tengshi / Topway units: keep Android Auto off the reverse camera across repeated gear shifts (`TengshiReverseCameraHack`, #1425, fixes #1393), restore Android Auto sound via `com.ts.MainUI` work mode without bouncing back to the launcher (#1453, #1456, fixes #1431, #1455), thanks to @o-jcardenass
+- GPS: store the last known location only after a real move rather than on every GPS fix to reduce preference/flash writes (#1454), thanks to @andreanicoletto
+- Audio: add opt-in "Maps Audio Only" profile (off by default, across all 26 locales) that keeps system and navigation speech audio while omitting the media sink and hands-free Bluetooth service so music and calls stay on the phone (#1352), thanks to @benzntech
+- Apple CarPlay Box & Settings: detect bare `1314:1521` Carlinkit CPC200-CCPA dongles (`Magic Communication Tec.` / `Auto Box`) as CarPlay boxes without affecting unnamed `1314:1521` Android Auto devices, and guard `SettingsFragment.checkCarPlayNative()` against detached fragments (#1443, fixes #1442)
+- Native AA: add external Bluetooth transport support for Suding / Carlinkit Tbox units running `sdsdk816` (`/dev/rf_serial` + `/dev/socket/goc_rfcom`) (#1441), thanks to @savaha
+- Apple CarPlay Box & Keys: forward steering-wheel & keymap buttons to USB CarPlay boxes (`CarPlayBoxKeyPolicy`) and native CarPlay, show a waiting screen before the phone connects, and display a wireless box's Bluetooth name (message type 13) on the waiting screen (#1436, #1447, fixes #1435), thanks to @o-jcardenass
+- Self Mode: detect when Android Auto lacks the car projection role on Android 13+ and display a clear Home screen banner (across all 26 locales) instead of a generic head unit server timeout (#1437), thanks to @o-jcardenass
+- Hotspot: detect when a restarted system hotspot comes back without a private IPv4 address (e.g. Allwinner T3 / API 25 ROMs) and latch teardown as unsafe so later session ends leave the hotspot running (#1433), thanks to @o-jcardenass
+
+### 4.2.0
+- Apple CarPlay (experimental, verified on real hardware): supports USB CarPlay dongles, Native Wired USB CarPlay (userspace IPv6/TCP/UDP over USB CDC-NCM, no VPN required), and Native Wireless CarPlay (Bluetooth iAP2 + 5 GHz Wi-Fi Direct + mDNS + AirPlay; native modes require a user-supplied MFi identity) with Wireless AAC audio routing, Android Audio Focus & per-channel volume offsets, platform selector (Android Auto / Apple CarPlay / Both) with setup wizard & settings filtering, OEM "Return to Car" icon, HID steering-wheel/hardware keys, driver switching, and clean screen teardown on disconnect (#1374, #1386, #1389, #1391, #1396, #1414, #1427), thanks to @o-jcardenass for the initial implementation and TCP/unplug hardening
+- Calls: raise the projection screen during calls on any connected session (not just Self Mode / FYT), add a "Keep calls on the phone" switch (off by default, via silent HFP hold), and integrate the hzbhd / Boda AC8257 vendor Bluetooth service (`SET_AA_DEVICE`, `DISABLE_HFP`) with automatic fallback (#1417), thanks to @o-jcardenass
+- Car Launcher & Exit: pass straight back to the active projection when returning from an OEM screen / foreign app (e.g. NTG, radio, reverse camera) via `HOME` (#1430), hold Android Car Mode only while a projection session is live, add an "Exit stops everything" setting under Automation across all 26 locales (#1394), thanks to @o-jcardenass, and remove Open Headunit from Recent Apps (`finishAndRemoveTask()` on API 21+) when it is enabled (#1411, fixes #1409), thanks to @FasteryXD
+- Performance & Video: cut CPU work during projection sessions and at start-up on slow head units, narrow the 2.4 GHz video cap to the wireless links that need it (#1332), thanks to @o-jcardenass; answer `VideoFocusRequest(PROJECTED)` on the main display (#1415), thanks to @andreanicoletto; use cover scale for COVER margins on ultrawide displays (#1382, fixes #1378), use the TI Ducati decoder's visible crop rectangle on OMAP/CQ1301 units (#1384), thanks to @Liandr, and remove the legacy Forced Scale toggle in favor of Video Fit Mode with one-time migration (#1390)
+- Performance overlay: add an optional live Link bit-rate line (`Link: X.X Mbps (V … / A …)`, off by default) and let users reorder the overlay lines (#1402), thanks to @o-jcardenass
+- Second screen: keep the auxiliary video-focus keyframe cycle floored at 5 s to eliminate ~1.2 s flicker/stalls on RTP push and store the refresh interval in milliseconds with a 0.1 s option (#1412, fixes #1410), thanks to @Shalva77; allow network receivers with non-standard panel shapes to specify the visible picture size (`aux-network-picture-width` / `aux-network-picture-height`) (#1419), thanks to @andreanicoletto
+- Audio & Media keys: reclaim steering-wheel media keys for Android Auto after returning from the head unit's radio or music app (#1416, refs #1171), thanks to @o-jcardenass; only ask Topway `com.ts.MainUI` to switch audio to Android when Audio Sink is enabled (preventing unwanted AUX/radio switches on OEM Bluetooth setups like BMW iDrive and Mercedes NTG5.2) and preserve media key passthrough (#1381, fixes #1379, #1380)
+- Native AA & Home: gate WPP TCP endpoint advertisement on real channel availability and remembered channel refusals (`NO_SUPPORTED_WIFI_CHANNELS`) with 2.4 GHz Bluetooth capability fallback on pre-Android 10 devices (#1351), thanks to @benzntech; simplify USB wireless dongle wording on the primary Home card (#1383)
+- USB: add "Automatically request USB permission" setting under General (enabled by default, across all 26 locales) so Android head units and permanently plugged-in USB dongles reconnect automatically after reboot (#1399, fixes #1388)
+- Navigation: declare `com.andrerinas.headunitrevived.permission.NAVIGATION_UPDATE` in the manifest so signature-guarded navigation broadcasts are delivered (#1398, fixes #1397), thanks to @BoroBro; pass the route destination address (`destination` extra) through `NAVIGATION_UPDATE` broadcasts (#1428), thanks to @andreanicoletto
+- Automation & GPS: start the AAP message loop from `AapService` for `no_ui` background sessions (#1418) and declare `ACCESS_BACKGROUND_LOCATION` in GitHub builds only (never requested automatically) so background sessions can use unit GPS when granted (#1420), thanks to @andreanicoletto
+- App theme and Dark Mode (Android Auto): add "System theme signal" that follows a head unit's own light/dark setting when it never changes Android night mode, including a BAIC BJ30 / BJ30E profile (`key_c52x_skin`), custom key/value detection, and matching system bar colors (#1405), thanks to @V-Ad
+- Locked unit: add "Lock again when idle" timeout (15 s to 5 min) under Settings → Automation when "Show over lock screen" is enabled, and fix the device-admin grant row (#1375), thanks to @DukeShank
+- Vehicle type: allow selecting the car's own Bluetooth link under Vehicle Info so a session reports as a car while connected to it (#1387), thanks to @mark-alexander-hub
+- Self Mode: leave the local media player, audio focus, and device GPS untouched in loopback sessions, and report clearly when Android Auto is not installed (#1336), thanks to @o-jcardenass
+- Build: enable R8 optimization (`proguard-android-optimize.txt`) for release builds
+
+### 4.1.0
+- USB: probe an idle USB link with a GAL control ping before showing "Connection lost" during paused full-screen media (#1372), thanks to @emotionbug
+- Device-specific: add Lynk & Co (09) Wi-Fi fix to bypass TBOX IPCP routing and enable internal Wi-Fi, thanks to @evgley
+- USB: follow device re-enumeration during retries and abort `openDevice()` immediately if the device detached, fixing AAWireless Gen1 reconnect loops (#1299)
+- Second screen: offer Android Auto a second display and send its picture to an Android display, the network, a USB adapter, or an RTP receiver, thanks to @o-jcardenass and @andreanicoletto
+- Locked unit: add opt-in two-finger media gestures (next/previous/play-pause) and two-finger swipe to toggle between Night overlay and map, thanks to @DukeShank
+- Settings: move GAL compatibility mode to General and clarify its help text, thanks to @o-jcardenass
+- Update check: read the release version from the APK filename instead of the tag name, thanks to @o-jcardenass
+- Video: show late map frames immediately instead of dropping them when wireless transfer exhausts the GAL pacing window, thanks to @o-jcardenass
+- Video: show the newest decoded picture even when video falls behind audio. Under load, the bundled FFmpeg decoder stops pacing before its input queue fills and makes room for recovery frames without discarding queued codec configuration.
+- Connection: ignore USB version replies that started before the opening request and reject replies completed after the negotiation deadline.
+- Fix legacy Android Auto Wi-Fi Direct bring-up, thanks to @luansagan-cell
+- Fix(usb): match AAWireless adapters idling as 18D1:4EE1, thanks to @PashaKagan
+- Allow embedding the projection activity, thanks to @codepdbh
+- Feat: Send volume buttons to the phone, and add speed-dependent volume, thanks to @Megalodon-sharky
+- Feat(usb): add wireless dongle display option for home screen
+- Enable selected Bluetooth adapter before Native AA startup, thanks to @KingHavok
+- Add "Show over lock screen": map and directions while locked, no input to the phone, thanks to @DukeShank
+- Feat(home): move All Apps button to sidebar in launcher mode
+- Display: reconnect in the remembered shape, and redraw instead of stretching when the screen turns, thanks to @tamer1an
+- Feat(wifi): Headunit Server asks which network the phone and the unit share. On the phone's hotspot the search waits for the unit to join it, Connect over WiFi scans for the hotspot first, and the main card shows the WiFi network, band and signal; an optional automatic scan helps a slow unit join. The main button becomes a pill led by an icon
+- Feat(wifi): implement staged wireless connection recovery
+- NativeAA: cycle the unit's radio when pokes at a dead link keep failing, and make the dead-link cycle reachable without falsely locking out absent links, thanks to @benzntech
+- Home: fix Android 4.x crash when drawing the WiFi status line, thanks to @o-jcardenass
+- Hotspot: tie access point restart proof to its BSSID and detect AP interfaces before the first station joins, thanks to @andreanicoletto
+- Night overlay: give the next turn more room while navigation is active, and add optional "Night overlay while locked" mode, thanks to @DukeShank
+- GAL: add support for multiple protocol versions (1.6, 5.0, 5.1, 6.0, 6.1), thanks to @emotionbug
+- FYT: keep the head unit's Bluetooth call bar off the projection, thanks to @o-jcardenass
+- Display: pick the Android Auto layout first, then a text size, and send a density that keeps that layout, thanks to @o-jcardenass
+- Native AA: rejoin with the screen off, and recover when the phone refuses the hands-free link, thanks to @tamer1an
+- UI: keep fullscreen active on Android < 11 so volume overlays no longer pull down the status bar (#1257)
+- UI: only show the "Do you see the Android Auto screen?" banner after renderer changes/fallbacks and auto-dismiss it after 10 seconds (#1324)
+- UI: allow setting a custom system bar color with an RGB picker and automatic icon contrast, thanks to @V-Ad
+- UI: add "Hide the Exit Button" setting to hide Android Auto's return-to-car arrow (`NATIVE_UI_AFFORDANCE`) on GAL 5.0+ (#1364)
+- Video: retire hardware and bundled FFmpeg decoders asynchronously after their workers finish, preventing teardown races and stale-frame replay during stop or surface changes, thanks to @emotionbug
+- Native AA: start a local-only hotspot on Android 8 and later, with a setting to keep the system hotspot, thanks to @o-jcardenass
+- Native AA: one ordered Phones list decides which phone wakes and connects, thanks to @o-jcardenass
+- Logging: keep an in-app ring buffer of recent OPENHU log lines and append it to exported logs so noisy system logcat buffers no longer lose them
+- UI: use a dark default splash screen background on older Android versions without system dark mode (#808)
+- Navigation: opt-in "Share navigation with apps" setting (GitHub flavor only) to send turn-by-turn broadcasts to user-selected apps, thanks to @Oleg-rit
+- Keys: unified key & volume routing, new "Do nothing" keymap action, media-session key learning, declared AA keycodes, double-send fix on car keys, and steering-wheel key support for Roadrover, Dynavin, Dongfeng, Topway, Ola S1, and QF K706 units, thanks to @o-jcardenass
+
 ### 4.0.0
 - New Homescreen, favorites under the card on 16:9 units, and drawer tabs for shortcuts, thanks to @andrecuellar
 - Home: a separate switch for the widgets, and a panel opacity slider

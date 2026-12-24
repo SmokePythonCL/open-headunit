@@ -2,6 +2,8 @@ package com.andrerinas.openheadunit.utils
 
 import android.app.Application
 import android.content.Context
+import com.andrerinas.openheadunit.input.InputAction
+import com.andrerinas.openheadunit.input.LocalAction
 import com.andrerinas.openheadunit.main.SettingsPendingCopy
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -30,9 +32,31 @@ class SettingsBackupManagerTest {
         val migrationKeys = setOf(
             "wifi-launcher-mode", "native-aa-wireless", "debug-force-p2p-band-24",
             "p2p-legacy-5ghz", "p2p-legacy-5ghz-upper", "stand-down-station-for-wifi-direct",
-            "start-in-fullscreen-mode", "auto-start-bt-mac"
+            "start-in-fullscreen-mode", "auto-start-bt-mac", "forced_scale"
         )
-        assertEquals(emptySet<String>(), readKeys - SettingsBackupManager.backupKeys.keys - migrationKeys)
+        // Read by the screen and cleared by a reset, but deliberately never exported or imported.
+        val grantKeys = SettingsBackupManager.resetOnlyKeys
+        assertEquals(emptySet<String>(), readKeys - SettingsBackupManager.backupKeys.keys - migrationKeys - grantKeys)
+    }
+
+    @Test fun `navigation share apps are never exported or imported but a reset clears them`() {
+        val key = Settings.KEY_NAVIGATION_UPDATE_SHARE_PACKAGES
+        assertFalse(key in SettingsBackupManager.backupKeys)
+        prefs.edit().putStringSet(key, setOf("club.x70.polosa")).commit()
+
+        val exported = SettingsBackupManager.exportFromContext(context)
+        assertFalse(JSONObject(exported).getJSONObject("settings").has(key))
+
+        // A file or an external ACTION_SET_SETTINGS naming another app is skipped, not applied.
+        val crafted = JSONObject(SettingsBackupManager.exportToJson(emptyMap<String, Any>(), "test", 1))
+        crafted.getJSONObject("settings").put(key, org.json.JSONArray(listOf("com.example.other")))
+        val result = SettingsBackupManager.importFromJson(context, crafted.toString(), applyTheme = false)
+        assertEquals(1, result.skippedKeys)
+        assertEquals(setOf("club.x70.polosa"), prefs.getStringSet(key, null))
+
+        val reset = SettingsBackupManager.resetFromContext(context, applyTheme = false)
+        assertTrue(key in reset.changedKeys)
+        assertFalse(prefs.contains(key))
     }
 
     @Test fun `every registered type survives JSON export and parsing`() {
@@ -48,6 +72,18 @@ class SettingsBackupManagerTest {
         val parsed = SettingsBackupManager.parseImportJson(SettingsBackupManager.exportToJson(values, "test", 1))
         assertEquals(values, parsed.values)
         assertEquals(0, parsed.skippedKeys)
+    }
+
+    @Test fun `GAL compatibility mode survives backup and restore and reconnects the projection`() {
+        val settings = Settings(context)
+        settings.galCompatibilityMode = true
+        val backup = SettingsBackupManager.exportFromContext(context)
+        prefs.edit().clear().commit()
+
+        val restored = SettingsBackupManager.importFromJson(context, backup, applyTheme = false)
+        assertEquals(setOf("gal-compatibility-mode"), restored.changedKeys)
+        assertTrue(settings.galCompatibilityMode)
+        assertTrue(SettingsBackupManager.requiresProjectionRestart(restored.changedKeys))
     }
 
     @Test fun `new user settings restore to their real preference stores`() {
@@ -69,12 +105,15 @@ class SettingsBackupManagerTest {
             "raise-projection-during-call" to false,
             "car-signal-invert" to true,
             "dpi-floor-override" to true,
+            "dpi-auto-layout" to "ONE_APP",
             "hide-battery-level" to true,
             "use-aaudio-output" to true,
             "native-driver-selection-timeout" to 20,
             "external-bt-zbt-transport" to true,
             "device-specific-head-unit-model" to "adayo_haval",
             "device-specific-pause-projection-on-reverse" to true,
+            "device-specific-tengshi-audio-handback" to true,
+            "device-specific-tengshi-pause-projection-on-reverse" to true,
             "use-fixed-sun-location" to true,
             "fixed-sun-latitude" to (51.123456789).toRawBits(),
             "fixed-sun-longitude" to (-122.123456789).toRawBits(),
@@ -102,6 +141,36 @@ class SettingsBackupManagerTest {
         assertEquals(-122.123456789, Settings(context).fixedSunriseLongitude, 0.0)
     }
 
+    @Test fun `a restore to Wi-Fi only clears the USB mirror`() {
+        val json = SettingsBackupManager.exportToJson(mapOf("connection-modes" to setOf("wifi")), "test", 1)
+        SettingsBackupManager.importFromJson(context, json, applyTheme = false)
+        assertFalse(Settings.isUsbSelected(context))
+    }
+
+    @Test fun `an older backup's key mappings and gestures replace the newer ones`() {
+        prefs.edit().clear()
+            .putStringSet(Settings.KEY_BINDINGS, setOf("140=local:dim"))
+            .putString("gesture-action-left", "local:overlay")
+            .putString("gesture-action-right", "local:dim")
+            .commit()
+        val json = SettingsBackupManager.exportToJson(
+            mapOf("key-codes" to setOf("87-131"), "left-two-finger-gesture" to 0), "test", 1
+        )
+        SettingsBackupManager.importFromJson(context, json, applyTheme = false)
+        val settings = Settings(context)
+        assertEquals(mapOf(131 to InputAction.AaKey(87)), settings.keyBindings)
+        assertEquals(InputAction.None, settings.gestureAction(Settings.GestureSlot.LEFT))
+        // Not in the backup: kept.
+        assertEquals(InputAction.Local(LocalAction.DIM_SCREEN), settings.gestureAction(Settings.GestureSlot.RIGHT))
+    }
+
+    @Test fun `a newer backup's bindings win over its legacy key mappings`() {
+        assertEquals(
+            emptySet<String>(),
+            SettingsBackupManager.supersededKeys(setOf("key-codes", Settings.KEY_BINDINGS, "left-two-finger-gesture", "gesture-action-left"))
+        )
+    }
+
     @Test fun `legacy backup merges without resetting missing user preferences`() {
         prefs.edit().putInt("dim-opacity-percent", 80).putBoolean("show-home-clock", true).commit()
         val json = """{"format":"headunit-revived-settings","version":1,"settings":{"fps-limit":30}}"""
@@ -111,6 +180,22 @@ class SettingsBackupManagerTest {
         assertEquals(80, prefs.getInt("dim-opacity-percent", 0))
         assertTrue(prefs.getBoolean("show-home-clock", false))
         assertFalse(prefs.contains("night-overlay-background"))
+    }
+
+    @Test fun `a backup with a density and no layout clears the stored layout`() {
+        prefs.edit().putString("dpi-auto-layout", "ONE_APP").commit()
+        val older = SettingsBackupManager.exportToJson(mapOf("dpi-pixel-density" to 0), "test", 1)
+        val result = SettingsBackupManager.importFromJson(context, older, applyTheme = false)
+        assertEquals("", prefs.getString("dpi-auto-layout", null))
+        assertTrue("dpi-auto-layout" in result.changedKeys)
+        val both = SettingsBackupManager.exportToJson(
+            mapOf("dpi-pixel-density" to 0, "dpi-auto-layout" to "COMPACT"), "test", 1
+        )
+        SettingsBackupManager.importFromJson(context, both, applyTheme = false)
+        assertEquals("COMPACT", prefs.getString("dpi-auto-layout", null))
+        val neither = SettingsBackupManager.exportToJson(mapOf("fps-limit" to 30), "test", 1)
+        SettingsBackupManager.importFromJson(context, neither, applyTheme = false)
+        assertEquals("COMPACT", prefs.getString("dpi-auto-layout", null))
     }
 
     @Test fun `runtime state media widget bindings permissions and ESP32 are excluded`() {
@@ -135,6 +220,18 @@ class SettingsBackupManagerTest {
         assertTrue(SettingsBackupManager.parseImportJson(
             SettingsBackupManager.exportFromContext(context)
         ).values.isEmpty())
+    }
+
+    @Test fun `old Preferred Phone and wake list keys are skipped and the Phones list round-trips`() {
+        val parsed = SettingsBackupManager.parseImportJson(
+            """{"format":"open-headunit-settings","version":1,"settings":{"native-preferred-device-mac":"AA:BB:CC:DD:EE:01","native-poke-bt-macs":["AA:BB:CC:DD:EE:01"],"native-poke-all-paired":true}}"""
+        )
+        assertTrue(parsed.values.isEmpty())
+        assertEquals(3, parsed.skippedKeys)
+        val phones = mapOf("native-phones" to "AA:BB:CC:DD:EE:01,AA:BB:CC:DD:EE:02", "native-phones-only" to true)
+        assertEquals(phones, SettingsBackupManager.parseImportJson(
+            SettingsBackupManager.exportToJson(phones, "test", 1)
+        ).values)
     }
 
     @Test fun `long coordinate bits remain exact and reject lossy or overflowing input`() {
@@ -191,6 +288,7 @@ class SettingsBackupManagerTest {
             SettingsBackupManager.importFromJson(context, json, applyTheme = false).changedKeys))
         assertTrue(SettingsBackupManager.importFromJson(context, json, applyTheme = false).changedKeys.isEmpty())
         assertFalse(SettingsBackupManager.requiresProjectionRestart(setOf("show-home-clock")))
+        assertTrue(SettingsBackupManager.requiresProjectionRestart(setOf("dpi-auto-layout")))
         assertEquals(1, JSONObject(json).getJSONObject("settings").length())
     }
 }

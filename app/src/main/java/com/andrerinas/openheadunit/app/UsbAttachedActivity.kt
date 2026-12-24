@@ -19,6 +19,8 @@ import com.andrerinas.openheadunit.connection.ConnectionArbiter
 import com.andrerinas.openheadunit.connection.ConnectionPriorityPolicy
 import com.andrerinas.openheadunit.connection.ConnectionStage
 import com.andrerinas.openheadunit.connection.ConnectionStageTracker
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeWiring
+import com.andrerinas.openheadunit.connection.carplaynative.usb.IphoneUsbPolicy
 import com.andrerinas.openheadunit.connection.usb.UsbAccessoryMode
 import com.andrerinas.openheadunit.connection.usb.UsbAttachActivityPolicy
 import com.andrerinas.openheadunit.connection.usb.UsbAttachPolicy
@@ -26,7 +28,9 @@ import com.andrerinas.openheadunit.connection.usb.UsbDeviceCompat
 import com.andrerinas.openheadunit.connection.usb.UsbDeviceDiagnostics
 import com.andrerinas.openheadunit.connection.usb.UsbPermissionAsks
 import com.andrerinas.openheadunit.connection.usb.UsbPlugInPolicy
+import com.andrerinas.openheadunit.connection.usb.UsbSelectionPolicy
 import com.andrerinas.openheadunit.connection.usb.UsbSwitchClaim
+import com.andrerinas.openheadunit.connection.usb.UsbUserAsk
 import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.DeviceIntent
 import com.andrerinas.openheadunit.utils.LocaleHelper
@@ -87,6 +91,10 @@ class UsbAttachedActivity : Activity() {
         AppLog.i("USB Intent: $intent")
 
         val device = resolveUsbDevice(intent)
+        if (device != null && handOffIphoneToService(device)) {
+            finish()
+            return
+        }
         if (device == null || !UsbDeviceCompat.isAndroidDevice(device)) {
             if (device != null) {
                 AppLog.i("Ignoring non-Android USB device in onCreate (VID: ${device.vendorId}): ${device.deviceName}")
@@ -117,6 +125,20 @@ class UsbAttachedActivity : Activity() {
                 finish()
                 return
             }
+        }
+
+        val usbSelected = settings?.showsUsb() ?: Settings.isUsbSelected(this)
+        val askAgeMs = UsbUserAsk.ageMs()
+        when (UsbSelectionPolicy.automaticVerdict(usbSelected, userRequested = false, userAskAgeMs = askAgeMs)) {
+            UsbSelectionPolicy.AutoVerdict.REFUSE -> {
+                AppLog.i("UsbAttachedActivity: not connecting ${UsbDeviceCompat(device).uniqueName}: " +
+                    UsbSelectionPolicy.SELECTION_REFUSAL)
+                finish()
+                return
+            }
+            UsbSelectionPolicy.AutoVerdict.PASS_ON_ASK -> AppLog.i("UsbAttachedActivity: " +
+                "${UsbDeviceCompat(device).uniqueName} ${UsbSelectionPolicy.SELECTION_ASK_PASS} ($askAgeMs ms ago)")
+            UsbSelectionPolicy.AutoVerdict.PASS -> Unit
         }
 
         val accessory = UsbDeviceCompat.isInAccessoryMode(device)
@@ -256,6 +278,18 @@ class UsbAttachedActivity : Activity() {
         }.start()
     }
 
+    /** With native CarPlay on, an iPhone is the service's to open. True when it was handed over. */
+    private fun handOffIphoneToService(device: UsbDevice): Boolean {
+        if (!IphoneUsbPolicy.isIphone(device.vendorId, device.productId, null)) return false
+        val unlocked = Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
+            (getSystemService(Context.USER_SERVICE) as UserManager).isUserUnlocked
+        // The same rule as the service: a stored true that this unit cannot run starts nothing.
+        if (!unlocked || !CarPlayNativeWiring.enabled(this)) return false
+        AppLog.i("UsbAttachedActivity: handing the iPhone to the service for native CarPlay")
+        handOffToService()
+        return true
+    }
+
     /**
      * Ask [AapService] to look at what is plugged in. Used wherever this activity declines to act
      * itself: the system delivered the attach to us and nobody else will hear about it otherwise.
@@ -276,7 +310,7 @@ class UsbAttachedActivity : Activity() {
     private fun launchForAutoStart(isLocked: Boolean, autoStartOnUsb: Boolean, deviceCompat: UsbDeviceCompat) {
         if (!autoStartOnUsb || !(isLocked || !App.provide(this).commManager.isConnected)) return
         AppLog.i("USB auto-start: launching app for ${deviceCompat.uniqueName}")
-        openHome("USB auto-start")
+        openHome(MainActivity.LAUNCH_SOURCE_USB)
     }
 
     private fun openHome(source: String) {
@@ -294,6 +328,10 @@ class UsbAttachedActivity : Activity() {
         super.onNewIntent(intent)
 
         val device = resolveUsbDevice(intent)
+        if (device != null && handOffIphoneToService(device)) {
+            finish()
+            return
+        }
         if (device == null || !UsbDeviceCompat.isAndroidDevice(device)) {
             if (device != null) {
                 AppLog.i("Ignoring non-Android USB device in onNewIntent (VID: ${device.vendorId}): ${device.deviceName}")

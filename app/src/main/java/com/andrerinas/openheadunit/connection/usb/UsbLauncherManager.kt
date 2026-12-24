@@ -18,6 +18,11 @@ import com.andrerinas.openheadunit.connection.ConnectionPriorityPolicy.Owner
 import com.andrerinas.openheadunit.connection.ConnectionPriorityPolicy.Tier
 import com.andrerinas.openheadunit.connection.ConnectionStage
 import com.andrerinas.openheadunit.connection.ConnectionStageTracker
+import com.andrerinas.openheadunit.connection.carplaybox.CarPlayBoxPolicy
+import com.andrerinas.openheadunit.connection.carplaynative.AndroidIphoneDevice
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeWiring
+import com.andrerinas.openheadunit.connection.carplaynative.usb.IphoneUsbPolicy
+import com.andrerinas.openheadunit.connection.projection.StandardUsbProjectionConnection
 import com.andrerinas.openheadunit.main.SettingsActivity
 import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.Settings
@@ -517,6 +522,7 @@ class UsbLauncherManager(val service: AapService) {
      */
     fun onUsbHandshakeEnded(outcome: CommManager.UsbHandshakeOutcome) {
         val commManager = App.provide(service).commManager
+        if (outcome.failure == AapTransport.HandshakeFailure.NONE) UsbUserAsk.clear()
         if (!commManager.ownsUsbRecheck(outcome.recoveryOwner)) return
         val failure = outcome.failure
         if (failure == AapTransport.HandshakeFailure.NONE) {
@@ -696,14 +702,25 @@ class UsbLauncherManager(val service: AapService) {
         if (!cancelledByUser) checkAlreadyConnected(force = true, settingsRestart = state)
     }
 
+    internal fun usbChosen(): Boolean = App.provide(service).settings.showsUsb()
+
     /** A scan sent to the service, such as the attach screen's hand-off. An open Save still owns it. */
-    fun checkOnRequest(userRequested: Boolean, trigger: UsbPlugInPolicy.Trigger = UsbPlugInPolicy.Trigger.APP_START) =
+    fun checkOnRequest(
+        userRequested: Boolean,
+        trigger: UsbPlugInPolicy.Trigger = UsbPlugInPolicy.Trigger.APP_START,
+        usbNamed: Boolean = false,
+    ) {
+        if (UsbSelectionPolicy.refusesRequest(usbChosen(), userRequested, usbNamed)) {
+            AppLog.i("UsbLauncher: a connect that named no USB device is refused: ${UsbSelectionPolicy.SELECTION_REFUSAL}")
+            return
+        }
         checkAlreadyConnected(
             force = true,
             userRequested = userRequested,
             settingsRestart = if (userRequested) null else pendingSettingsRestart(),
             trigger = if (userRequested) UsbPlugInPolicy.Trigger.USER else trigger,
         )
+    }
 
     /**
      * Scans currently connected USB devices and connects to any that are already in
@@ -718,7 +735,87 @@ class UsbLauncherManager(val service: AapService) {
      *                      may connect the new accessory, but must not switch the old device again.
      * @param trigger What started the scan. A plug-in switches a normal-mode phone only when
      *                [UsbPlugInPolicy] allows it; an accessory identity is always connected.
+     *                The connection type selection is asked first, for every trigger.
      */
+    /**
+     * Opens, asks for or refuses a CarPlay box. False when [device] is not a box, or the setting
+     * is off and the device falls through to the Android Auto rules.
+     */
+    internal fun handleCarPlayBox(device: UsbDevice): Boolean {
+        if (!CarPlayBoxPolicy.isBox(UsbDeviceCompat.describe(device))) return false
+        val settings = App.provide(service).settings
+        val id = CarPlayBoxPolicy.label(device.vendorId, device.productId)
+        AppLog.i("CarPlayBox: box $id attached; setting ${if (settings.carPlayBoxEnabled) "on" else "off"}")
+        val usbManager = UsbDeviceCompat.usbManager(service) ?: return false
+        val box = service.carPlayBoxManager
+        val commManager = App.provide(service).commManager
+        val verdict = CarPlayBoxPolicy.attach(
+            isBox = true,
+            enabled = settings.carPlayBoxEnabled,
+            boxSessionLive = box.isLive,
+            boxUserExited = box.boxUserExited,
+            aaSessionLive = commManager.isConnected ||
+                commManager.connectionState.value is CommManager.ConnectionState.Connecting,
+            hasPermission = usbManager.hasPermission(device),
+        )
+        when (verdict) {
+            CarPlayBoxPolicy.Attach.NotABox, CarPlayBoxPolicy.Attach.Disabled -> return false
+            CarPlayBoxPolicy.Attach.AlreadyLive, CarPlayBoxPolicy.Attach.UserExited ->
+                AppLog.i("CarPlayBox: box $id not opened ($verdict)")
+            CarPlayBoxPolicy.Attach.RefusedAaLive ->
+                AppLog.i("CarPlayBox: refused, an Android Auto session is live")
+            CarPlayBoxPolicy.Attach.AskPermission -> askUsbPermission(device, "CarPlayBox")
+            CarPlayBoxPolicy.Attach.Open -> {
+                if (box.start(id, StandardUsbProjectionConnection(usbManager, device))) service.raiseCarPlayBox()
+            }
+        }
+        return true
+    }
+
+    /**
+     * Hands an iPhone to the native CarPlay session. False when it is no iPhone, or when the setting is off or this unit
+     * cannot run native CarPlay (below API 21, no tunnel, no identity), so the device keeps today's handling.
+     */
+    internal fun handleCarPlayNative(device: UsbDevice): Boolean {
+        if (!IphoneUsbPolicy.isIphone(device.vendorId, device.productId, null)) return false
+        // The setting comes first: with it off, or unable to run here, no manager is made and nothing of native CarPlay runs.
+        if (!CarPlayNativeWiring.enabled(service)) return false
+        val native = service.carPlayNativeManager ?: return false
+        return native.onAttach(AndroidIphoneDevice(device))
+    }
+
+    /** An iPhone's permission answer goes to the native session while the setting is on. False leaves it to the old rules. */
+    internal fun handleCarPlayNativePermission(device: UsbDevice, granted: Boolean): Boolean {
+        if (!IphoneUsbPolicy.isIphone(device.vendorId, device.productId, null)) return false
+        if (!CarPlayNativeWiring.enabled(service)) return false
+        val native = service.carPlayNativeManager ?: return false
+        native.onPermissionResult(AndroidIphoneDevice(device), granted)
+        return true
+    }
+
+    /** Only a manager that already exists hears a detach: a detach never makes one, and with none it prints nothing. */
+    internal fun handleCarPlayNativeDetach(device: UsbDevice) {
+        if (!IphoneUsbPolicy.isIphone(device.vendorId, device.productId, null)) return
+        service.carPlayNativeManagerIfMade?.onDetach(AndroidIphoneDevice(device))
+    }
+
+    /** One ask for the box and the native session, deduplicated by [UsbPermissionAsks]. [who] prefixes the log. */
+    internal fun askUsbPermission(device: UsbDevice, who: String) {
+        val usbManager = UsbDeviceCompat.usbManager(service) ?: return
+        val present = usbManager.deviceList.values.map { it.deviceName }
+        val token = UsbPermissionAsks.newToken()
+        if (!UsbPermissionAsks.tryMark(device.deviceName, present, token)) {
+            AppLog.i("$who: permission for ${device.deviceName} already asked")
+            return
+        }
+        try {
+            usbManager.requestPermission(device, UsbReceiver.createPermissionPendingIntent(service, token))
+        } catch (e: Exception) {
+            UsbPermissionAsks.complete(device.deviceName, token)
+            AppLog.w("$who: the permission request failed: ${e.message}")
+        }
+    }
+
     fun checkAlreadyConnected(
         force: Boolean = false,
         userRequested: Boolean = false,
@@ -729,6 +826,20 @@ class UsbLauncherManager(val service: AapService) {
         val settings = App.provide(service).settings
         val commManager = App.provide(service).commManager
         if (settingsRestart != null && !settingsRestart.acceptsSettingsRestart(commManager.connectionState.value)) return
+        // A box is asked for before the AA gates: they would all reject it.
+        if (settings.carPlayBoxEnabled) {
+            UsbDeviceCompat.usbManager(service)?.deviceList?.values
+                ?.filter { CarPlayBoxPolicy.isBox(UsbDeviceCompat.describe(it)) }
+                ?.forEach { handleCarPlayBox(it) }
+            if (service.carPlayBoxManager.isLive) return
+        }
+        // An iPhone too: some firmware sends its attach to its own app only, so the list is scanned as well.
+        if (CarPlayNativeWiring.enabled(service)) {
+            UsbDeviceCompat.usbManager(service)?.deviceList?.values
+                ?.filter { it.vendorId == IphoneUsbPolicy.APPLE_VENDOR_ID }
+                ?.forEach { handleCarPlayNative(it) }
+            if (service.carPlayNativeManager?.isLive == true) return
+        }
         val lastSession = settings.autoConnectLastSession
         val singleUsb = settings.autoConnectSingleUsbDevice
         val usbAutoStart = settings.effectiveAutoStartOnUsb
@@ -737,6 +848,10 @@ class UsbLauncherManager(val service: AapService) {
         // A new button press may lift an earlier X even while cancelled work is unwinding.
         // A later X clears the pending request again before it can replay.
         if (userRequested) liftUserCancel("a USB connection was asked for")
+        val askAgeMs = UsbUserAsk.ageMs()
+        val selection = UsbSelectionPolicy.automaticVerdict(settings.showsUsb(), userRequested, askAgeMs)
+        logSelectionVerdict(trigger, selection, askAgeMs)
+        if (selection == UsbSelectionPolicy.AutoVerdict.REFUSE) return
         // Refused before any deferral: a held plug-in would come back as an ungated check.
         if (refusesPlugIn(trigger, settings)) return
         if (commManager.isConnected) {
@@ -782,7 +897,9 @@ class UsbLauncherManager(val service: AapService) {
         // After AOA switch the device re-enumerates and appears as a new USB device — we must
         // request permission for this new device before openDevice(), or SecurityException occurs.
         for (device in deviceList) {
-            if (UsbDeviceIdentityPolicy.isAppleCarPlayVendor(device.vendorId) && settings.enableCarPlay) {
+            if (UsbDeviceIdentityPolicy.isAppleCarPlayVendor(device.vendorId) && settings.enableCarPlay &&
+                !CarPlayNativeWiring.enabled(service)
+            ) {
                 val deviceName = UsbDeviceCompat(device).uniqueName
                 if (usbManager.hasPermission(device)) {
                     AppLog.i("Found Apple USB device with permission: $deviceName. Launching CarPlayService.")
@@ -899,6 +1016,21 @@ class UsbLauncherManager(val service: AapService) {
                 performSingleConnect(candidates[0], tier, settingsRestart)
             } else if (candidates.isNotEmpty()) {
                 AppLog.i("Fallback: force=true but ${candidates.size} candidate USB devices are attached; not guessing which is the phone")
+            }
+        }
+    }
+
+    /** Logs one line per connectable device when the connection type selection refused or let through a check. */
+    private fun logSelectionVerdict(trigger: UsbPlugInPolicy.Trigger, verdict: UsbSelectionPolicy.AutoVerdict, ageMs: Long?) {
+        if (verdict == UsbSelectionPolicy.AutoVerdict.PASS) return
+        val devices = UsbDeviceCompat.usbManager(service)?.deviceList?.values
+            ?.filter { UsbDeviceCompat.isConnectable(service, it) }.orEmpty()
+        for (device in devices) {
+            val name = UsbDeviceCompat(device).uniqueName
+            if (verdict == UsbSelectionPolicy.AutoVerdict.REFUSE) {
+                AppLog.i("UsbLauncher: not connecting $name ($trigger): ${UsbSelectionPolicy.SELECTION_REFUSAL}")
+            } else {
+                AppLog.i("UsbLauncher: $name ($trigger) ${UsbSelectionPolicy.SELECTION_ASK_PASS} ($ageMs ms ago)")
             }
         }
     }
@@ -1044,7 +1176,31 @@ class UsbLauncherManager(val service: AapService) {
                     commManager.connectionState.value is CommManager.ConnectionState.Connecting) return
             }
             if (settingsRestart != null && !settingsRestart.acceptsSettingsRestart(commManager.connectionState.value)) return
-            val currentDevice = if (settingsRestart == null) device else {
+            val currentDevice = if (settingsRestart == null) {
+                if (retryCount == 0) device else {
+                    val usbManager = UsbDeviceCompat.usbManager(service)
+                    val list = usbManager?.deviceList
+                    if (list == null) {
+                        device
+                    } else {
+                        val matches = list.values.filter {
+                            UsbDeviceCompat.isInAccessoryMode(it) && UsbDeviceCompat.isConnectable(service, it) &&
+                                UsbDeviceCompat.getUniqueName(it) == UsbDeviceCompat.getUniqueName(device)
+                        }
+                        val fresh = matches.firstOrNull { it.deviceName == device.deviceName }
+                            ?: matches.singleOrNull()
+                            ?: run {
+                                AppLog.i("UsbLauncher: stopping USB retry — ${UsbDeviceCompat.getUniqueName(device)} is no longer in accessory mode")
+                                return
+                            }
+                        if (fresh !== device && !usbManager.hasPermission(fresh)) {
+                            AppLog.i("UsbLauncher: stopping USB retry — re-enumerated ${fresh.deviceName} awaits permission")
+                            return
+                        }
+                        fresh
+                    }
+                }
+            } else {
                 if (SystemClock.elapsedRealtime() >= settingsRestart.settingsRestartUntilMs) return
                 val usbManager = UsbDeviceCompat.usbManager(service) ?: return
                 // AOA re-enumeration changes UsbDevice and permission even for the same phone.

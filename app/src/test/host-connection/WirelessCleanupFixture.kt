@@ -46,8 +46,10 @@ object SessionEndGroupPolicy {
 }
 enum class WifiLauncherMode { NATIVE }
 enum class WifiLauncherStopSequence { LAST, BEFORE_HOTSPOT_DISABLE }
-enum class HotspotExitAction { NONE, DISABLE, WARN_LEFT_UP }
-object UserExitHotspotPolicy { fun onUserExit(a: Any,b: Any,c: Any,d: Any,e: Any) = HotspotExitAction.NONE }
+enum class HotspotExitAction { NONE, DISABLE, WARN_LEFT_UP, RELEASE_LOCAL }
+object UserExitHotspotPolicy { fun onUserExit(a: Any,b: Any,c: Any,d: Any,e: Any,f: Boolean) = HotspotExitAction.NONE }
+object LocalHotspotPolicy { enum class Source { LOCAL_ONLY, SYSTEM }; fun source(sdkInt: Int, useSystemHotspot: Boolean) = Source.SYSTEM }
+object Build { object VERSION { const val SDK_INT = 0 } }
 enum class WiredRearm { NOW, ON_POWER_BACK, DROP }
 object ExternalPowerDisconnectPolicy {
     fun standDownHolds(powerBack: Boolean, pluggedNow: Boolean) = !powerBack || !pluggedNow
@@ -58,7 +60,7 @@ object HotspotManager { fun restart(s: Service) = true }
 object Esp32RelaySession { fun hasSavedEsp32Relay(context: Any) = false; fun notifyProjection(up: Boolean) {} }
 class Settings {
     val wifiConnectionMode=WifiLauncherMode.NATIVE; val helperConnectionStrategy=0; val nativeApStrategy=0
-    val autoEnableHotspot=false; var hotspotTeardownProvenUnsafe=false
+    val autoEnableHotspot=false; val useSystemHotspot=false; var hotspotTeardownProvenUnsafe=false
     var lastConnectionType=""
     companion object { const val CONNECTION_TYPE_USB="usb" }
 }
@@ -67,7 +69,9 @@ class WifiLauncherNative {
     val strategy="Direct"
     fun hasWifiDirect() = true
     fun noteSessionEnded(b: Boolean) {}
+    fun onSessionSecured() {}
     fun rearmAfterSessionEnd(wakePhone: Boolean) {}
+    fun noteUserExit() {}
 }
 class WifiManager(val service: Service) {
     private val cleanupGeneration=WirelessCleanupGeneration()
@@ -115,7 +119,7 @@ class Service {
     val USER_EXIT_COOLDOWN_MS=5000L
     val usbLauncherManager=UnitManager(); val nightModeManager: UnitManager?=UnitManager(); val carKeysManager=UnitManager()
     var autoResumePlaybackJob: Job?=null; var mediaMetadataDecodeJob: Job?=null
-    var lastAaMediaMetadata: Any?=null; var lastAaPlaybackPositionMs=0L; var lastAaPlaybackIsPlaying: Boolean?=null
+    var lastAaMediaMetadata: Any?=null; var lastAaPlaybackPositionMs=0L; var lastAaPlaybackIsPlaying: Boolean?=null; var lastAaPlaybackPaused=false
     var cachedAaAlbumArtBitmap: Any?=null
     val reconnectPlayback=ReconnectPlayback(); val mediaNotification=MediaNotification()
     var gpsStops=0; var wifiReleases=0; var vpnStops=0; var reconnects=0; var deadlineCancels=0
@@ -128,6 +132,7 @@ class Service {
     fun applyPlaceholderMediaMetadata() {}
     fun safeMediaSessionCall(action: (MediaSession)->Unit) { action(MediaSession()) }
     fun updateMediaSessionState(active: Boolean) {}
+    fun applyKeyLearnState() {}
     fun scheduleReconnectIfNeeded(state: CommManager.ConnectionState.Disconnected) { reconnects++ }
     suspend fun restartForAudioSettings(state: CommManager.ConnectionState.Disconnected) {}
     fun rearmWirelessAfterWiredSession(quiesced: Boolean, standDownPending: Boolean=false)=false

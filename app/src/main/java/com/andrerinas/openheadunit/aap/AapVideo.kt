@@ -1,6 +1,8 @@
 package com.andrerinas.openheadunit.aap
 
 import com.andrerinas.openheadunit.aap.protocol.messages.Messages
+import com.andrerinas.openheadunit.aap.protocol.proto.Media
+import com.andrerinas.openheadunit.decoder.video.DecoderStopPolicy
 import com.andrerinas.openheadunit.decoder.video.VideoDecoder
 import com.andrerinas.openheadunit.decoder.video.VideoFaultInjector
 import com.andrerinas.openheadunit.decoder.video.VideoFaultReporter
@@ -10,7 +12,16 @@ import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.Settings
 import java.nio.ByteBuffer
 
-internal class AapVideo(private val videoDecoder: VideoDecoder, private val settings: Settings, private val onFrameCorrupted: () -> Unit) {
+/**
+ * Reassembles one video channel's access units. [videoDecoder] is null for a forwarded stream, and
+ * [onAccessUnit] sees each unit first.
+ */
+internal class AapVideo(
+    private val videoDecoder: VideoDecoder?,
+    private val settings: Settings,
+    private val onAccessUnit: ((ByteArray, Int, Int) -> Unit)? = null,
+    private val onFrameCorrupted: () -> Unit,
+) {
 
     companion object {
         /** Enough for H.264 at the resolutions most head units negotiate. ~2MB. */
@@ -32,6 +43,93 @@ internal class AapVideo(private val videoDecoder: VideoDecoder, private val sett
         announcedCodec = codec
     }
 
+    private var mediaGeneration: Long? = null
+    private var preparingSession = false
+    private var preparationGeneration: Long? = null
+    /** Phone/source time is metadata, never the decoder's local arrival/recovery PTS. */
+    internal var lastSourceTimestampUs: Long? = null
+        private set
+    private var assemblySourceTimestampUs: Long? = null
+    private var assemblyArrivalNs = 0L
+
+    internal fun bindPresentationController(controller: GalPresentationController?) {
+        videoDecoder?.bindPresentationController(controller)
+    }
+
+    /** Serialized with payload processing; the transport queues this before new-generation data. */
+    @Synchronized fun beginSession(session: GalMediaSessions.Session) {
+        if (mediaGeneration == session.generation) return
+        val adoptsPreparation = preparingSession && preparationGeneration == session.previousGeneration
+        if ((mediaGeneration != null || preparingSession) && !adoptsPreparation) {
+            videoDecoder?.stop(DecoderStopPolicy.REASON_GAL_START_REPLACED)
+        }
+        mediaGeneration = session.generation
+        videoDecoder?.beginPresentationSession(session.generation)
+        preparingSession = false
+        preparationGeneration = null
+        discardCurrentAssembly = false
+        assembler.reset()
+        messageBuffer.clear()
+        assemblySourceTimestampUs = null
+        lastSourceTimestampUs = null
+        lastKeyframeRequestMs = 0L
+        lastAnomalyReportMs = 0L
+    }
+
+    @Synchronized fun selectFormat(width: Int, height: Int, fps: Int, configurationIndex: Int): Boolean =
+        videoDecoder?.selectFormat(width, height, fps, configurationIndex) ?: true
+
+    internal fun galPlaybackSample(): GalPlaybackSample? = videoDecoder?.galPlaybackSample()
+
+    /** A queued packet keeps the ownership captured before asynchronous dispatch. */
+    @Synchronized fun process(message: AapMessage, session: GalMediaSessions.Session?, arrivalNs: Long = System.nanoTime()): Boolean {
+        if (preparingSession && message.type == Media.MsgType.MEDIA_MESSAGE_SETUP_VALUE &&
+            session?.generation == preparationGeneration) {
+            // Another Setup supersedes even already-decoded pre-Start parameter sets.
+            videoDecoder?.stop(DecoderStopPolicy.REASON_GAL_SETUP_REPLACED_PREPARATION)
+            videoDecoder?.endPresentationSession()
+            preparingSession = false
+            preparationGeneration = null
+            mediaGeneration = null
+            assembler.reset()
+            messageBuffer.clear()
+            discardCurrentAssembly = false
+            assemblySourceTimestampUs = null
+            lastSourceTimestampUs = null
+            return false
+        }
+        if (session?.active != true && message.type == 1) {
+            // A new CSD run after Stop/Setup prepares the next Start, not the retained tail
+            // decoder. Never append a continuation from the previous stream into this state.
+            val generation = session?.generation
+            if (announcedCodec == null ||
+                mediaGeneration != null && (generation == null || generation < mediaGeneration!!)) {
+                return isPayload(message)
+            }
+            if (!preparingSession || preparationGeneration != generation) {
+                val flags = message.flags.toInt()
+                if ((flags != VideoFragmentAssembler.FLAG_FIRST &&
+                        flags != VideoFragmentAssembler.FLAG_SINGLE) || !isPayload(message)) {
+                    return isPayload(message)
+                }
+                if (mediaGeneration != null || preparingSession) {
+                    videoDecoder?.stop(DecoderStopPolicy.REASON_GAL_PRE_START_CSD)
+                }
+                videoDecoder?.endPresentationSession()
+                assembler.reset()
+                messageBuffer.clear()
+                discardCurrentAssembly = false
+                assemblySourceTimestampUs = null
+                lastSourceTimestampUs = null
+                preparingSession = true
+                preparationGeneration = generation
+            }
+            return processPayload(message, arrivalNs)
+        }
+        if (preparingSession || session?.generation != mediaGeneration) return isPayload(message)
+        return processPayload(message, arrivalNs)
+    }
+
     /**
      * Reassembly buffer for fragmented frames. Grows on demand.
      *
@@ -44,12 +142,14 @@ internal class AapVideo(private val videoDecoder: VideoDecoder, private val sett
      * - so start small and let a frame that does not fit be the thing that asks for more.
      */
     private var messageBuffer = ByteBuffer.allocate(INITIAL_BUFFER_BYTES)
-    private var legacyAssembledBuffer: ByteArray? = null
     private var lastKeyframeRequestMs = 0L
     private var lastAnomalyReportMs = 0L
 
     /** Ordering rules for the fragment run. Pure and unit-tested; see [VideoFragmentAssembler]. */
     private val assembler = VideoFragmentAssembler()
+
+    /** Fed before the fault injector, so an injected drop cannot hide a restart. */
+    private val timestampTrace = MediaTimestampTrace()
 
     /** Every line the injector prints. Declared first: [faultInjector]'s initializer announces on it. */
     private val reporter = VideoFaultReporter("AapVideo")
@@ -92,7 +192,9 @@ internal class AapVideo(private val videoDecoder: VideoDecoder, private val sett
      * Both notifications are posted to the video worker in fragment order, so this shares
      * [process]'s state and keyframe-request throttle without additional locking.
      */
-    fun onFragmentRunHoled(discardAssembledUnit: Boolean) {
+    @Synchronized fun onFragmentRunHoled(discardAssembledUnit: Boolean, session: GalMediaSessions.Session?) {
+        val owner = if (preparingSession) preparationGeneration else mediaGeneration
+        if (session?.generation != owner) return
         if (discardAssembledUnit) discardCurrentAssembly = true
         requestKeyframe("fragment run lost bytes")
     }
@@ -104,7 +206,7 @@ internal class AapVideo(private val videoDecoder: VideoDecoder, private val sett
         // concealment window this opens is a local render decision with its own hard bound. A
         // second fault inside the throttle window must still hold the picture even though it
         // sends nothing.
-        videoDecoder.noteStreamCorrupted(reason)
+        videoDecoder?.noteStreamCorrupted(reason)
         val now = android.os.SystemClock.elapsedRealtime()
         // Reader and assembler can report the same lost fragment. This throttle also protects
         // onFrameCorrupted's recovery clock from counting those two reports as fresh wire faults.
@@ -257,12 +359,21 @@ internal class AapVideo(private val videoDecoder: VideoDecoder, private val sett
         )
     }
 
-    fun process(message: AapMessage): Boolean {
+    private fun sourceTimestampUs(message: AapMessage): Long? =
+        if (AudioMediaPayload.requiresAck(message.type) && AudioMediaPayload.offset(message) >= 0)
+            AudioMediaPayload.timestampUs(message) else null
+
+    private fun processPayload(message: AapMessage, arrivalNs: Long): Boolean {
         // Media must follow ServiceDiscovery. Do not guess a codec for premature/stale packets.
         val announcedCodec = announcedCodec ?: return isPayload(message)
         val buf = message.data
         val len = message.size
         val flags = message.flags.toInt()
+
+        if (onAccessUnit != null) {
+            timestampTrace.onMessage(message.type, flags, buf, len, android.os.SystemClock.elapsedRealtime())
+                ?.let { AppLog.i(it) }
+        }
 
         val injector = faultInjector
         val fault = injector?.effectFor(flags) ?: VideoFaultInjector.Effect.NONE
@@ -292,12 +403,16 @@ internal class AapVideo(private val videoDecoder: VideoDecoder, private val sett
         return when (val action = decision.action) {
             is VideoFragmentAssembler.Action.DecodeWhole -> {
                 messageBuffer.clear()
-                videoDecoder.decode(buf, action.payloadOffset, len - action.payloadOffset, settings.forceSoftwareDecoding, announcedCodec)
+                lastSourceTimestampUs = sourceTimestampUs(message)
+                assemblySourceTimestampUs = null
+                emit(buf, action.payloadOffset, len - action.payloadOffset, announcedCodec, lastSourceTimestampUs, arrivalNs)
                 true
             }
 
             is VideoFragmentAssembler.Action.BeginAssembly -> {
                 messageBuffer.clear()
+                assemblySourceTimestampUs = sourceTimestampUs(message)
+                assemblyArrivalNs = arrivalNs
                 val bytes = len - action.payloadOffset
                 if (ensureCapacity(bytes)) {
                     messageBuffer.put(buf, action.payloadOffset, bytes)
@@ -352,16 +467,10 @@ internal class AapVideo(private val videoDecoder: VideoDecoder, private val sett
                     messageBuffer.clear()
                     return true
                 }
+                lastSourceTimestampUs = assemblySourceTimestampUs
+                assemblySourceTimestampUs = null
 
-                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.LOLLIPOP) {
-                    if (legacyAssembledBuffer == null || legacyAssembledBuffer!!.size < assembledSize) {
-                        legacyAssembledBuffer = ByteArray(assembledSize + 1024)
-                    }
-                    messageBuffer.get(legacyAssembledBuffer!!, 0, assembledSize)
-                    videoDecoder.decode(legacyAssembledBuffer!!, 0, assembledSize, settings.forceSoftwareDecoding, announcedCodec)
-                } else {
-                    videoDecoder.decode(messageBuffer.array(), 0, assembledSize, settings.forceSoftwareDecoding, announcedCodec)
-                }
+                emit(messageBuffer.array(), 0, assembledSize, announcedCodec, lastSourceTimestampUs, assemblyArrivalNs)
 
                 messageBuffer.clear()
                 true
@@ -381,11 +490,25 @@ internal class AapVideo(private val videoDecoder: VideoDecoder, private val sett
         }
     }
 
-    fun release() {
+    private fun emit(buf: ByteArray, offset: Int, length: Int, codec: VideoDecoder.CodecType,
+                     sourceTimestampUs: Long?, arrivalNs: Long) {
+        onAccessUnit?.invoke(buf, offset, length)
+        videoDecoder?.decode(buf, offset, length, settings.forceSoftwareDecoding, codec, sourceTimestampUs, arrivalNs)
+    }
+
+    @Synchronized fun release() {
         // Decoding is synchronous here, so there is nothing to drain - but the fragment run has to
         // be closed, or a session that ends mid-frame leaves the next one's first fragments looking
         // like a truncation.
         announcedCodec = null
+        mediaGeneration = null
+        preparingSession = false
+        preparationGeneration = null
+        videoDecoder?.endPresentationSession()
+        assemblyArrivalNs = 0L
+        lastSourceTimestampUs = null
+        assemblySourceTimestampUs = null
+        messageBuffer.clear()
         discardCurrentAssembly = false
         assembler.reset()
         lastAnomalyReportMs = 0L

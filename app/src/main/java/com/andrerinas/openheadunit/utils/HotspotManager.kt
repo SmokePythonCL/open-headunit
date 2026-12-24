@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -36,6 +37,7 @@ object HotspotManager {
     /** How long a restarted access point must stay up before the restart counts as done. */
     private const val RESTART_HOLD_CONFIRM_MS = 3_000L
     private const val RESTART_REASK_GAP_MS = 5_000L
+    private const val ADDRESS_GRACE_MS = 3_000L
 
     /**
      * How long to wait for the radio to finish whatever it is doing before asking it for an access
@@ -141,10 +143,22 @@ object HotspotManager {
         try {
             Thread.sleep(RESTART_HOLD_CONFIRM_MS)
             if (stopGeneration != generation) return true
-            val outcome = HotspotRestartPolicy.afterHold(true, isApUp(context), false)
+            // Read up-state after the address wait, and drop the result if a stop ran during it,
+            // so a fall or a mode switch in the wait never reads as NO_ADDRESS.
+            val addressed = awaitApAddressed(context)
+            if (stopGeneration != generation) return true
+            val outcome = HotspotRestartPolicy.afterHold(true, isApUp(context), false, addressed)
             if (outcome == HotspotRestartPolicy.Outcome.CONFIRMED) {
                 AppLog.i("HotspotManager: the restarted access point held for ${RESTART_HOLD_CONFIRM_MS / 1000}s.")
                 return true
+            }
+            if (outcome == HotspotRestartPolicy.Outcome.NO_ADDRESS) {
+                AppLog.e(
+                    "HotspotManager: the restarted access point is up but has no private address, so it " +
+                        "hands out none and no phone can use it. This device tethers only when its own " +
+                        "settings start the hotspot: switch it off and on there."
+                )
+                return false
             }
             AppLog.w("HotspotManager: the restarted access point fell within ${RESTART_HOLD_CONFIRM_MS / 1000}s; asking once more in ${RESTART_REASK_GAP_MS / 1000}s.")
             Thread.sleep(RESTART_REASK_GAP_MS)
@@ -443,7 +457,7 @@ object HotspotManager {
     }
 
     /** Whether a soft AP is running right now, by framework state or, failing that, by interface. */
-    private fun isApUp(context: Context): Boolean = when (SoftApStateReader.read(context)) {
+    fun isApUp(context: Context): Boolean = when (SoftApStateReader.read(context)) {
         SoftApState.ENABLED -> true
         SoftApState.NOT_ENABLED -> false
         // Nothing was learned, so fall back to what an access point looks like from outside.
@@ -455,7 +469,20 @@ object HotspotManager {
      * object SoftApCredentialsProvider uses to find the AP it will advertise, so the two cannot
      * disagree about whether one exists.
      */
-    private fun hasApInterface(context: Context): Boolean = try {
+    private fun hasApInterface(context: Context): Boolean = apAddressed(context) ?: false
+
+    /** [apAddressed], read again for up to [ADDRESS_GRACE_MS] while it is false. */
+    private fun awaitApAddressed(context: Context): Boolean? {
+        val deadline = SystemClock.elapsedRealtime() + ADDRESS_GRACE_MS
+        while (true) {
+            val addressed = apAddressed(context)
+            if (addressed != false || SystemClock.elapsedRealtime() >= deadline) return addressed
+            Thread.sleep(400)
+        }
+    }
+
+    /** Whether an access point interface holds a private IPv4; null when interfaces cannot be read. */
+    private fun apAddressed(context: Context): Boolean? = try {
         val stationIpv4 = NetworkAddresses.stationIpv4(context)
         NetworkInterface.getNetworkInterfaces().toList().any { nif ->
             SoftApNetworkPolicy.isApHost(
@@ -472,7 +499,7 @@ object HotspotManager {
             )
         }
     } catch (e: Exception) {
-        false
+        null
     }
 
     // The try* paths below return "the request was posted without throwing", not "the hotspot
@@ -643,6 +670,9 @@ object HotspotManager {
             val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             val method = wm.javaClass.getMethod("setWifiApEnabled", android.net.wifi.WifiConfiguration::class.java, Boolean::class.javaPrimitiveType)
             return method.invoke(wm, null, enabled) as Boolean
-        } catch (_: Exception) { return false }
+        } catch (e: Exception) {
+            AppLog.e("HotspotManager: legacy WifiManager path failed", e)
+            return false
+        }
     }
 }

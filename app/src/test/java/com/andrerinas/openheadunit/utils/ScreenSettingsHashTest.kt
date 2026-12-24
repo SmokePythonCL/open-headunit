@@ -18,12 +18,14 @@ class ScreenSettingsHashTest {
         screenOrientation: Int = 0,
         fullscreenMode: Int = 0,
         videoFitMode: Int = 0,
-        forcedScale: Boolean = false,
         normalisation: ScreenOrientationPolicy.Normalisation = ScreenOrientationPolicy.Normalisation.LANDSCAPE,
+        dpiAutoLayout: String = "",
+        displayId: Int = DisplayTargetPolicy.DEFAULT_DISPLAY_ID,
     ) = ScreenSettingsHash.of(
         resolutionId, dpiPixelDensity, pixelAspectRatioE4,
         insetLeft, insetTop, insetRight, insetBottom,
-        viewMode, screenOrientation, fullscreenMode, videoFitMode, forcedScale, normalisation,
+        viewMode, screenOrientation, fullscreenMode, videoFitMode, normalisation,
+        dpiAutoLayout, displayId,
     )
 
     @Test
@@ -52,7 +54,6 @@ class ScreenSettingsHashTest {
         assertNotEquals(base, hash(viewMode = 1))
         assertNotEquals(base, hash(screenOrientation = 1))
         assertNotEquals(base, hash(videoFitMode = 1))
-        assertNotEquals(base, hash(forcedScale = true))
     }
 
     // Under AUTO and SYSTEM a rotation does not move the orientation setting, so this term is what
@@ -68,5 +69,26 @@ class ScreenSettingsHashTest {
     @Test
     fun `two settings exchanged are not the same settings`() {
         assertNotEquals(hash(insetLeft = 5, insetTop = 9), hash(insetLeft = 9, insetTop = 5))
+    }
+
+    // The number the default inputs gave before dpiAutoLayout existed: an upgrade keeps its cache.
+    @Test
+    fun `an empty layout leaves the hash where it was`() {
+        assertEquals(953289905, hash())
+    }
+
+    @Test
+    fun `a picked layout invalidates a reading`() {
+        val base = hash()
+        assertNotEquals(base, hash(dpiAutoLayout = "ONE_APP"))
+        assertNotEquals(hash(dpiAutoLayout = "ONE_APP"), hash(dpiAutoLayout = "COMPACT"))
+    }
+
+    @Test
+    fun `a reading from another display does not count`() {
+        val base = hash()
+        assertNotEquals(base, hash(displayId = 1))
+        assertNotEquals(hash(displayId = 1), hash(displayId = 2))
+        assertNotEquals(hash(dpiAutoLayout = "ONE_APP"), hash(dpiAutoLayout = "ONE_APP", displayId = 1))
     }
 }

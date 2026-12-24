@@ -14,6 +14,7 @@ import android.view.SurfaceView
 import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.decoder.video.DecoderStopPolicy
 import com.andrerinas.openheadunit.decoder.video.VideoDecoder
+import com.andrerinas.openheadunit.decoder.video.VideoSurfaceKind
 import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.HeadUnitScreenConfig
 import com.andrerinas.openheadunit.utils.Settings
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit
 class ProjectionView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
 ) : SurfaceView(context, attrs, defStyleAttr), IProjectionView, SurfaceHolder.Callback {
+    override val videoSurfaceKind: VideoSurfaceKind get() = VideoSurfaceKind.DIRECT_DISPLAY
 
     private val callbacks = mutableListOf<IProjectionView.Callbacks>()
     private var videoDecoder: VideoDecoder? = null
@@ -108,7 +110,7 @@ class ProjectionView @JvmOverloads constructor(
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         AppLog.i("holder $holder, format: $format, width: $width, height: $height")
-        callbacks.forEach { it.onSurfaceChanged(holder.surface, width, height) }
+        callbacks.forEach { it.onSurfaceChanged(holder.surface, width, height, videoSurfaceKind) }
         if (appliesProjectionScale) {
             ProjectionViewScaler.updateScale(this, videoWidth, videoHeight)
         }
@@ -126,7 +128,7 @@ class ProjectionView @JvmOverloads constructor(
         callbacks.add(callback)
         if (holder.surface.isValid) {
             callback.onSurfaceCreated(holder.surface)
-            callback.onSurfaceChanged(holder.surface, reportedSurfaceWidth, reportedSurfaceHeight)
+            callback.onSurfaceChanged(holder.surface, reportedSurfaceWidth, reportedSurfaceHeight, videoSurfaceKind)
         }
     }
 
@@ -140,22 +142,7 @@ class ProjectionView @JvmOverloads constructor(
         videoWidth = width
         videoHeight = height
 
-        if (appliesProjectionScale && HeadUnitScreenConfig.forcedScale) {
-            val settings = App.provide(context).settings
-            if (settings.videoFitMode == Settings.VideoFitMode.FILL) {
-                AppLog.i("FORCED SCALE: Setting fixed size to ${width}x$height")
-                holder.setFixedSize(width, height)
-                fixedBufferWidth = 0
-                fixedBufferHeight = 0
-            } else {
-                // CONTAIN/COVER: the LayoutParams size set by ProjectionViewScaler (getAdjustedWidth/
-                // Height or getCoverWidth/Height) IS the deliberate final pixel size - adopt it as
-                // the buffer size directly rather than stretching from native.
-                holder.setSizeFromLayout()
-                fixedBufferWidth = 0
-                fixedBufferHeight = 0
-            }
-        } else if (fixedBufferWidth == 0) {
+        if (fixedBufferWidth == 0) {
             holder.setSizeFromLayout()
         }
 

@@ -10,8 +10,8 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
-import android.util.SparseIntArray
 import android.view.KeyEvent
+import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.aap.protocol.Channel
 import com.andrerinas.openheadunit.aap.protocol.messages.KeyCodeEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.MediaAck
@@ -21,16 +21,21 @@ import com.andrerinas.openheadunit.aap.protocol.messages.Messages
 import com.andrerinas.openheadunit.aap.protocol.messages.ScrollWheelEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.SensorEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.VideoFocusEvent
+import com.andrerinas.openheadunit.secondscreen.SecondScreenHub
+import com.andrerinas.openheadunit.secondscreen.SecondScreenOutputPolicy
 import com.andrerinas.openheadunit.decoder.audio.MicrophonePolicy
 import com.andrerinas.openheadunit.decoder.video.FocusCycleLever
 import com.andrerinas.openheadunit.decoder.video.KeyframeCycleEscalationPolicy
 import com.andrerinas.openheadunit.decoder.video.WarmRelaunchKeyframePolicy
 import com.andrerinas.openheadunit.input.KeyCode
+import com.andrerinas.openheadunit.input.LockedInputPolicy
+import com.andrerinas.openheadunit.aap.protocol.proto.Input
 import com.andrerinas.openheadunit.utils.AuditReportPolicy
 import com.andrerinas.openheadunit.utils.LegacyOptimizer
 import com.andrerinas.openheadunit.connection.projection.ProjectionConnection
 import com.andrerinas.openheadunit.connection.projection.AbstractUsbProjectionConnection
 import com.andrerinas.openheadunit.connection.projection.SocketProjectionConnection
+import com.andrerinas.openheadunit.connection.usb.UsbRecoveryDevice
 import com.andrerinas.openheadunit.contract.ProjectionActivityRequest
 import com.andrerinas.openheadunit.decoder.audio.AudioDecoder
 import com.andrerinas.openheadunit.decoder.audio.AudioDiagnostics
@@ -51,10 +56,11 @@ import com.andrerinas.openheadunit.utils.Utils
  * Core AAP message pump.
  *
  * Owns three [HandlerThread]s:
- * - **Send** (`AapTransport:Handler::Send`) — encrypts and delivers outbound messages.
- * - **Poll** (`AapTransport:Handler::Poll`) — reads, decrypts, and dispatches inbound messages.
- * - **Video** (`AapTransport:Handler::Video`) — assembles and decodes the picture, so the
+ * - **Send** (`Aap::Send`) — encrypts and delivers outbound messages.
+ * - **Poll** (`Aap::Poll`) — reads, decrypts, and dispatches inbound messages.
+ * - **Video** (`Aap::Video`) — assembles and decodes the picture, so the
  *   decoder's own backpressure park cannot hold the socket shut on every other channel.
+ * A second-screen session adds a fourth, **Video aux** (`Aap::VideoAux`), for its stream.
  *
  * Lifecycle: [startHandshake] → [startReading] → message loop → [stop]/[quit].
  *
@@ -105,8 +111,13 @@ class AapTransport(
     internal val aapVideo: AapVideo
     private var sendThread: HandlerThread? = null
     private var pollThread: HandlerThread? = null
-    private var videoThread: HandlerThread? = null
-    private var videoHandler: Handler? = null
+    /** The main display's video. A second display gets its own lane, never a share of this one. */
+    private val videoLane: VideoLane
+
+    /** The auxiliary display's, built on its first message because a session may not have one. */
+    @Volatile
+    private var auxVideoLane: VideoLane? = null
+    @Volatile private var auxDecoderWired: VideoDecoder? = null
 
     // Only short resource publication runs under this lock; socket/TLS I/O and joins do not.
     private val lifecycleLock = Any()
@@ -129,20 +140,11 @@ class AapTransport(
     private val terminated = java.util.concurrent.CountDownLatch(1)
     private var retiringWorkers: List<Thread> = emptyList()
 
-    // Reused payload copies for the video thread. The SSL layer hands back one buffer it overwrites
-    // on the next read, so a message that outlives the read has to carry its own bytes; pooling
-    // them keeps a 50 fps stream from allocating per frame.
-    private val videoBufferPool = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
-
-    // Messages handed to the video thread and not yet processed. The park that used to hold the
-    // read thread lives here now, so this is where it can still be seen.
-    private val videoBacklog = java.util.concurrent.atomic.AtomicInteger(0)
-
-    // Messages refused because the backlog was already at its ceiling. See VIDEO_BACKLOG_LIMIT.
-    private val videoShedTotal = java.util.concurrent.atomic.AtomicLong(0)
     private val micRecorder: MicRecorder = MicRecorder(context)
-    private val sessionIds = SparseIntArray(4)
-    private val startedSensors = HashSet<Int>(4)
+    internal val bluetoothControl = AapControlBluetooth(context, send = { reply, current ->
+        sendIfCurrent({ if (current()) reply else null })
+    })
+    internal val sensorSubscriptions = GalSensorSubscriptions<SensorEvent>()
     private val droppedSensorEvents = HashMap<Int, Int>(4)
     private var lastSensorDropLogMs = 0L
     private val keyCodes = mutableMapOf<Int, Int>()
@@ -160,10 +162,8 @@ class AapTransport(
         NONE,
 
         /**
-         * The version exchange timed out on every attempt without the peer sending a single
-         * byte, and without any transport error of our own. The link is fine and the peer is
-         * simply not answering — on the WiFi head unit server path that means it is bound to
-         * an earlier connection and will stay that way until it is restarted.
+         * An opening VersionRequest was sent on a live link, but no response bytes or read
+         * error arrived within the version budget. This does not identify why the peer is quiet.
          */
         PEER_SILENT,
 
@@ -194,9 +194,71 @@ class AapTransport(
     var onAudioFocusStateChanged: ((Boolean) -> Unit)? = null
     var onUpdateUiConfigReplyReceived: (() -> Unit)? = null
 
-    /** What the phone selected in the version handshake, or null before it has answered. */
-    var negotiatedVersion: AapVersionNegotiation.Result? = null
+    // Capture the choice once: Save during a connection applies to the next one.
+    private val galCompatibilityMode = settings.galCompatibilityMode
+    private val displaySettings = GalDisplaySettings(
+        settings.hideClock, settings.hideBatteryLevel, settings.hidePhoneSignal, settings.hideExitButton)
+    @Volatile internal var galContract: GalConnectionContract? = null
         private set
+    val negotiatedVersion: AapVersionNegotiation.Result?
+        get() = galContract?.negotiation?.finalResponse
+    internal val mediaSessions = GalMediaSessions()
+    private val presentationController = GalPresentationController()
+    private val mediaStatistics = GalMediaStatistics()
+    private val mediaStatisticsTick = object : Runnable {
+        override fun run() {
+            if (closing || !presentationSession.isActive) return
+            val active = mediaSessions.active().filterValues { it.runtime.statisticsIntervalMs != null }
+            mediaStatistics.retain(active.keys)
+            val now = SystemClock.elapsedRealtime()
+            for ((channel, session) in active) {
+                val sample = when {
+                    Channel.isAudio(channel) -> aapAudio.galPlaybackSample(channel)
+                    channel == Channel.ID_VID -> aapVideo.galPlaybackSample()
+                    else -> null
+                }
+                val report = mediaStatistics.observe(channel, session, sample, now) ?: continue
+                // This callback owns the writer. Stop, new options, or a repeated session ID
+                // must invalidate its snapshot before a prepared report starts its write.
+                if (closing || mediaSessions.current(channel) !== session) continue
+                val message = AapMessage(channel, Media.MsgType.MEDIA_MESSAGE_STATS_VALUE, report)
+                if (sendEncryptedMessage(message.data, message.size) == AapTlsWriter.Result.FAILED) return
+            }
+            if (!closing && active.isNotEmpty()) sendHandler?.postDelayed(this, GalRuntimeOptions.MIN_REPORT_MS)
+        }
+    }
+
+    internal fun startMediaRuntime(channel: Int, session: GalMediaSessions.Session) {
+        presentationController.start(channel, session.generation, session.runtime)
+        if (Channel.isAudio(channel)) aapAudio.setPresentationGeneration(channel, session.generation)
+        applyMediaResources(channel, session.runtime)
+    }
+
+    internal fun applyMediaRuntime(channel: Int) {
+        val session = mediaSessions.current(channel)
+        val runtime = session?.takeIf { it.active }?.runtime ?: GalRuntimeOptions()
+        if (session != null) {
+            if (session.active) presentationController.update(channel, session.generation, runtime)
+            else {
+                presentationController.stop(channel, session.generation)
+                if (Channel.isAudio(channel)) aapAudio.setPresentationGeneration(channel, null)
+            }
+        }
+        applyMediaResources(channel, runtime)
+    }
+
+    private fun applyMediaResources(channel: Int, runtime: GalRuntimeOptions) {
+        if (Channel.isAudio(channel)) aapAudio.applyGalBufferLimit(channel, runtime.audioBufferLimitMs)
+        if (runtime.invalidFields.isNotEmpty()) {
+            AppLog.w("GAL ignored invalid options: ${runtime.invalidFields.joinToString()}")
+        }
+        // Sampling and protobuf serialization stay off the receive/decode path. There is
+        // only one writer-owned timer, and no timer at all without an active stats request.
+        sendHandler?.post {
+            sendHandler?.removeCallbacks(mediaStatisticsTick)
+            if (!closing) mediaStatisticsTick.run()
+        }
+    }
     private var pollHandler: Handler? = null
     private val pollHandlerCallback = Handler.Callback {
         val readInstance = aapRead
@@ -233,7 +295,7 @@ class AapTransport(
             data = it.obj as ByteArray,
             length = it.arg2
         )
-        if (result < 0) return@Callback true
+        if (result == AapTlsWriter.Result.FAILED) return@Callback true
         val finishedMs = SystemClock.elapsedRealtime()
         val channel = (it.obj as ByteArray)[0].toInt() and 0xff
         if (audioTimingActive && Channel.isAudio(channel) && finishedMs >= nextSendTimingMs &&
@@ -246,6 +308,56 @@ class AapTransport(
         uplinkStallMonitor.onWrite(finishedMs - startedMs, finishedMs)
             ?.let { report -> AppLog.i("AapTransport: %s", report) }
         return@Callback true
+    }
+
+    private val keepaliveRunnable = Runnable { sendKeepalive() }
+
+    private fun sendKeepalive(): Unit = synchronized(lifecycleLock) {
+        val handler = sendHandler ?: return@synchronized
+        if (closing || !presentationSession.isActive || aapRead == null ||
+            !tlsWriter.isReady || connection !is SocketProjectionConnection) return@synchronized
+
+        // The developer head-unit server answers pings but need not initiate them. Native
+        // wireless peers also track HU pings independently of media, so keep the cadence
+        // even while video/audio flows. Sending never refreshes actual inbound link health.
+        enqueueMessage(controlPing())
+        // Queue publication and retirement share the lock. TLS I/O stays on the normal
+        // send callback outside this lock, and quit retains the existing read/write deadlines.
+        handler.postDelayed(keepaliveRunnable, KEEPALIVE_INTERVAL_MS)
+    }
+
+    private fun controlPing(): AapMessage {
+        val request = Control.PingRequest.newBuilder()
+            // GAL uses nanoseconds; elapsedRealtime also works on API 16.
+            .setTimestamp(SystemClock.elapsedRealtime() * 1_000_000L)
+            .build()
+        return AapMessage(Channel.ID_CTR, Control.ControlMsgType.MESSAGE_PING_REQUEST_VALUE, request)
+    }
+
+    // A probe belongs to this transport and to one uninterrupted stretch of inbound silence.
+    private var usbProbeInboundMs = 0L
+    @Volatile private var usbProbeFinishedMs = 0L
+
+    internal fun usbIdleProbeTimedOut(): Boolean = synchronized(lifecycleLock) {
+        if (closing || !presentationSession.isActive || aapRead == null ||
+            !tlsWriter.isReady || connection?.type != ProjectionConnection.Type.USB) return false
+
+        val now = SystemClock.elapsedRealtime()
+        val inbound = lastMessageReceivedMs
+        if (inbound == 0L || now - inbound <= ProjectionWatchdogPolicy.LINK_QUIET_MS) return false
+        val finished = usbProbeFinishedMs
+        if (usbProbeInboundMs == inbound) return finished != 0L && now - finished >= USB_PROBE_REPLY_MS
+        if (usbProbeInboundMs != 0L && finished == 0L) return false // A write is still pending.
+
+        usbProbeFinishedMs = 0L
+        usbProbeInboundMs = inbound
+        val queued = sendIfCurrent({ if (lastMessageReceivedMs == inbound) controlPing() else null }) { sent ->
+            // If skipped, this inbound timestamp is obsolete. If sent, the reply window starts now.
+            usbProbeFinishedMs = SystemClock.elapsedRealtime()
+            if (sent) AppLog.d("AapTransport: sent idle USB link probe")
+        }
+        if (!queued) usbProbeInboundMs = 0L
+        false
     }
 
     val isAlive: Boolean
@@ -323,6 +435,9 @@ class AapTransport(
      */
     private val inboundRateMonitor = InboundRateMonitor()
 
+    internal val inboundTotals: InboundRateMonitor.Totals get() = inboundRateMonitor.totals
+    internal val inboundWindowEdge: InboundRateMonitor.Totals? get() = inboundRateMonitor.windowEdge
+
     /** Which Bluetooth profiles share the radio, printed beside each quiet window. */
     private val bluetoothLinkMonitor = BluetoothLinkMonitor(context)
 
@@ -397,6 +512,9 @@ class AapTransport(
         }
         if (firstSink) audioGapMonitor.skipExpectedGap(SystemClock.elapsedRealtime())
     }
+
+    internal fun isAudioSinkStarted(channel: Int): Boolean =
+        synchronized(startedAudioChannels) { channel in startedAudioChannels }
 
     /** The phone stopped an audio sink. Called from [AapControlMedia.mediaSinkStopRequest]. */
     internal fun noteAudioSinkStopped(channel: Int) {
@@ -715,6 +833,18 @@ class AapTransport(
     private val keyframeRecoveryCallback: () -> Unit = {
         if (!closing) triggerFocusCycleRecovery(escalatable = true, wireCorruption = false)
     }
+    // The auxiliary decoder's own asks. They cycle focus on its channel only, inside its budget.
+    private val auxDecoderErrorCallback: (String) -> Unit = {
+        if (!closing) requestAuxKeyframe("the auxiliary decoder was rebuilt")
+    }
+    private val auxKeyframeRecoveryCallback: () -> Unit = {
+        if (!closing) requestAuxKeyframe("the auxiliary decoder waits for one")
+    }
+    private val auxFrameDroppedCallback: () -> Unit = {
+        if (!closing) {
+            requestAuxKeyframe("the auxiliary decoder dropped a frame", SecondaryVideoFocusPolicy.AUX_DROP_CYCLE_MIN_INTERVAL_MS)
+        }
+    }
     private val keyframeObservedCallback: () -> Unit = {
         if (!closing) onKeyframeRepairedPicture()
     }
@@ -727,7 +857,11 @@ class AapTransport(
                 "useHeadUnitMicrophone=${settings.useHeadUnitMicrophone}, " +
                 "available=${micRecorder.isAvailable})")
         }
-        aapAudio = AapAudio(audioDecoder, audioManager, settings)
+        // Asked lazily: the session is still connecting here, so the endpoint that decides
+        // isLoopbackSession is not readable yet.
+        aapAudio = AapAudio(audioDecoder, audioManager, settings,
+            isLoopbackSession = { App.provide(context).commManager.isLoopbackSession },
+            onSystemAudioFocusLost = { sendUnsolicitedAudioFocusLoss() })
         // A corrupt access unit is the one fault the phone cannot heal for us inside a GOP, and
         // hasRenderedThisSession is the gate that keeps this clear of the warm-up window
         // [WarmRelaunchKeyframePolicy] owns - the same gate VideoDecoder.notifyFrameDropped uses.
@@ -737,6 +871,8 @@ class AapTransport(
                 wireCorruption = true,
             )
         }
+        aapAudio.bindPresentationController(presentationController)
+        videoLane = VideoLane(Channel.ID_VID, aapVideo, AapThreadNames.VIDEO, ::currentMediaSession, ::sendMediaAck)
 
         // A rebuilt codec resumes on a P-frame and can render nothing until an IDR arrives, which
         // the phone sends on its own ~69s cadence and which nothing in AAP can request. So this is
@@ -751,12 +887,6 @@ class AapTransport(
         }
     }
 
-    // Synchronized against noteDroppedSensorEvent, whose log line iterates startedSensors from the
-    // main thread while this adds from the poll thread.
-    @Synchronized
-    internal fun startSensor(type: Int) {
-        startedSensors.add(type)
-    }
 
     /**
      * Send one already-built, unfragmented message: preserve channel/flags in the cleartext
@@ -764,13 +894,14 @@ class AapTransport(
      * the wire length; rewrite it with TLS output bytes, excluding the envelope. This routine
      * does not split messages or add FIRST's optional total-length field.
      */
-    private fun sendEncryptedMessage(data: ByteArray, length: Int): Int {
-        if (tlsWriter.send(data, length) != AapTlsWriter.Result.FAILED) return 0
-        AppLog.w("AapTransport: encrypted write failed or incomplete")
-        // Microphone DATA and queued control messages share this writer. Once a TLS record is
-        // incomplete, neither path can continue the byte stream; retire the whole transport.
-        quit()
-        return -1
+    private fun sendEncryptedMessage(data: ByteArray, length: Int): AapTlsWriter.Result {
+        val result = tlsWriter.send(data, length)
+        if (result == AapTlsWriter.Result.FAILED) {
+            AppLog.w("AapTransport: encrypted write failed or incomplete")
+            // An incomplete TLS record retires the whole byte stream, regardless of channel.
+            quit()
+        }
+        return result
     }
 
     internal fun pauseForSleep() {
@@ -795,7 +926,7 @@ class AapTransport(
             val delivery = FinalMessageDelivery.send(
                 onWriterThread = Thread.currentThread() === sendThread,
                 enqueueFirst = { handler?.postAtFrontOfQueue(it) == true },
-                write = { sendEncryptedMessage(msg.data, msg.size) == 0 },
+                write = { sendEncryptedMessage(msg.data, msg.size) != AapTlsWriter.Result.FAILED },
             )
             AppLog.i("AapTransport: ByeBye write $delivery")
         } finally {
@@ -826,6 +957,16 @@ class AapTransport(
         bluetoothLinkMonitor.onSessionStart()
     }
 
+    /** One line per session: how long each series was silent when the session ended. */
+    private fun logQuietBeforeEnd() {
+        val now = SystemClock.elapsedRealtime()
+        val link = linkGapMonitor.quietMs(now) ?: return
+        val video = videoGapMonitor.quietMs(now)?.let { "${it}ms" } ?: "none"
+        val audio = audioGapMonitor.quietMs(now)?.let { "${it}ms" } ?: "none"
+        // Audio counts from its last message or its first sink start, whichever came later.
+        AppLog.i("AapTransport: quiet before end: link=${link}ms video=$video audio=$audio")
+    }
+
     internal fun quit(clean: Boolean = false) {
         tlsWriter.retire()
         val (cb, awaitHandshake, cleanEnd) = synchronized(lifecycleLock) {
@@ -833,7 +974,7 @@ class AapTransport(
             closing = true
             pendingVideoFocus = null
             presentationSession.retire()
-            retiringWorkers = listOfNotNull(pollThread, sendThread, videoThread)
+            retiringWorkers = listOfNotNull(pollThread, sendThread, videoLane.thread, auxVideoLane?.thread)
             aapRead?.stop()
             val callback = onQuit
             onQuit = null
@@ -841,19 +982,27 @@ class AapTransport(
         }
         try {
             AppLog.i("AapTransport quitting (clean=$cleanEnd)")
+            cleanupStep("quiet time") { logQuietBeforeEnd() }
             // Notify promptly; CommManager keeps this owner until awaitTermination completes.
             cleanupStep("notify") { cb?.invoke(cleanEnd) }
+            cleanupStep("sensors") { sensorSubscriptions.stopAll() }
+            cleanupStep("Bluetooth") { bluetoothControl.shutdown() }
+            sendHandler?.removeCallbacks(mediaStatisticsTick)
+            cleanupStep("presentation timing") { presentationController.close() }
             cleanupStep("microphone") { retireMicrophone() }
             sendHandler?.removeCallbacks(focusCycleGainRunnable)
             sendHandler?.removeCallbacks(unrepairedCheckRunnable)
+            sendHandler?.removeCallbacks(keepaliveRunnable)
+            sendHandler?.removeCallbacks(auxCycleGainRunnable)
             pollThread?.quit()
             sendThread?.quit()
-            videoThread?.quit()
+            videoLane.quit()
+            auxVideoLane?.quit()
             // Unblock in-flight handshake/read/write before waiting. stop() already allowed
             // the ByeBye send its grace period; natural EOF has nothing left to send.
             cleanupStep("connection") { connection?.disconnect() }
             if (awaitHandshake) awaitUninterruptibly { handshakeFinished.await() }
-            for (worker in listOfNotNull(pollThread, sendThread, videoThread)) {
+            for (worker in retiringWorkers) {
                 if (Thread.currentThread() !== worker) awaitUninterruptibly { worker.join() }
             }
             cleanupStep("audio") { aapAudio.releaseAllFocus() }
@@ -864,18 +1013,24 @@ class AapTransport(
                 if (videoDecoder.onFrameDropped === keyframeRecoveryCallback) videoDecoder.onFrameDropped = null
                 if (videoDecoder.onKeyframeObserved === keyframeObservedCallback) videoDecoder.onKeyframeObserved = null
             }
-            cleanupStep("video") { aapVideo.release() }
-            videoBufferPool.clear()
-            videoBacklog.set(0)
-            videoShedTotal.set(0)
+            auxDecoderWired?.let { auxDecoder ->
+                synchronized(auxDecoder) {
+                    if (auxDecoder.onDecoderError === auxDecoderErrorCallback) auxDecoder.onDecoderError = null
+                    if (auxDecoder.onKeyframeStarved === auxKeyframeRecoveryCallback) auxDecoder.onKeyframeStarved = null
+                    if (auxDecoder.onFrameDropped === auxFrameDroppedCallback) auxDecoder.onFrameDropped = null
+                }
+            }
+            auxDecoderWired = null
+            cleanupStep("video") { videoLane.release() }
+            cleanupStep("aux video") { auxVideoLane?.release() }
+            cleanupStep("second screen") { SecondScreenHub.close() }
+            auxVideoLane = null
             aapRead = null
             cleanupStep("TLS") { ssl.release() }
             pollHandler = null
             sendHandler = null
-            videoHandler = null
             pollThread = null
             sendThread = null
-            videoThread = null
         } finally {
             terminated.countDown()
         }
@@ -911,95 +1066,177 @@ class AapTransport(
         aapVideo.recordAnnouncedCodec(codec)
     }
 
+    /** Validate and start runtime ownership before publishing work that can promote pre-Start
+     * output. Decoder reset and geometry changes stay ordered with DATA, off the receive thread. */
+    internal fun beginVideoSession(session: GalMediaSessions.Session): Boolean =
+        beginVideoSession(Channel.ID_VID, session)
+
+    /** Each display starts on its own lane; only the main display selects the announced geometry. */
+    internal fun beginVideoSession(channel: Int, session: GalMediaSessions.Session): Boolean {
+        val format = (session.format as? GalMediaFormat.Video)?.value ?: return false
+        val dimensions = com.andrerinas.openheadunit.utils.VideoFallbackPolicy.sizeOf(format.codecResolution)
+        val fps = when (format.frameRate) {
+            Control.Service.MediaSinkService.VideoConfiguration.VideoFrameRateType._30 -> 30
+            Control.Service.MediaSinkService.VideoConfiguration.VideoFrameRateType._60 -> 60
+            else -> return false
+        }
+        val lane = videoLaneFor(channel)?.takeIf { it.isStarted } ?: return false
+        // The worker may run before post returns. Its captured pre-Start bridge must acquire
+        // an epoch from an already-active generation, not permanently adopt epoch zero.
+        startMediaRuntime(channel, session)
+        return lane.post {
+            if (!closing && mediaSessions.current(channel)?.generation == session.generation) {
+                try {
+                    if (channel == Channel.ID_VID) {
+                        com.andrerinas.openheadunit.utils.HeadUnitScreenConfig.selectAnnouncedVideo(
+                            session.configurationIndex, format)
+                    }
+                    lane.video.beginSession(session)
+                    if (!lane.video.selectFormat(dimensions.first, dimensions.second, fps, session.configurationIndex)) quit()
+                } catch (e: Exception) {
+                    AppLog.e("Unable to start selected GAL video format", e)
+                    quit()
+                }
+            }
+        }
+    }
+
+    private fun videoLaneFor(channel: Int): VideoLane? = when (channel) {
+        Channel.ID_VID -> videoLane
+        Channel.ID_VID2 -> auxLane()
+        else -> null
+    }
+
+    private fun currentMediaSession(channel: Int): GalMediaSessions.Session? = mediaSessions.current(channel)
+
+    /** The auxiliary sink's announced codec, for the lane that is built after discovery. */
+    @Volatile private var auxAnnouncedCodec: VideoDecoder.CodecType? = null
+
+    internal fun recordAnnouncedAuxVideoCodec(codec: VideoDecoder.CodecType) {
+        auxAnnouncedCodec = codec
+    }
+
+    @Volatile private var lastAuxCycleMs = 0L
+    @Volatile private var auxCycleStopExpected = false
+
+    /** Per session, because a transport is built for each connection. */
+    @Volatile private var auxSinkConfigured = false
+
+    internal fun noteAuxSinkConfigured() { auxSinkConfigured = true }
+
+    private val auxCycleGainRunnable = Runnable {
+        send(VideoFocusEvent(gain = true, unsolicited = true, channel = Channel.ID_VID2))
+    }
+
     /**
-     * Hands a video-channel message to the video thread, and answers whether it was picture.
-     *
-     * One thread used to read the socket and decode the picture, so [VideoDecoder]'s backpressure
-     * park held the reader for up to a second and every other channel waited behind it. Measured on
-     * the rig with the park forced: the read thread blocked 132 to 145 times a window for up to
-     * 233 ms, and the audio sink underran and shed in the same windows.
-     *
-     * A false answer means control traffic on the video channel, which the caller goes on to handle
-     * exactly where it always did. The assembler still sees it, because its run state is what
-     * decides whether the next fragment is an orphan.
-     *
-     * **The media ack goes out from the video thread, after the decode.** Acking on receipt let the
-     * backlog climb 918, 1803, 2732, 3671, 4666, 5602 over six windows at 64 KiB a message and never
-     * recover. Acking behind the work costs the read thread nothing. It does not hold the queue to
-     * the window we announce, though: with the feed held, a phone told `max_unacked=12` ran the
-     * backlog to 256, so [VIDEO_BACKLOG_LIMIT] is the real ceiling.
+     * A keyframe for the second display, by a focus cycle on its own channel only. It has its own
+     * budget, so it touches nothing the driver is watching.
      */
-    internal fun dispatchVideo(message: AapMessage): Boolean {
-        val isPayload = aapVideo.isPayload(message)
-        val acks = AapMessageFraming.completesMediaData(message.type, message.flags.toInt())
-        // Capture ownership at receipt. A later MediaStart can replace the channel's session
-        // while video is queued; its eventual ACK still belongs to this message's original one.
-        val ackSession = getSessionId(message.channel)
-        val handler = videoHandler
-        // Drop pre-discovery packets at receipt, not later after the worker observes a codec.
-        if (handler == null || aapVideo.announcedCodec == null) {
-            if (acks) sendMediaAck(message.channel, ackSession)
-            return isPayload
+    @Synchronized
+    internal fun requestAuxKeyframe(
+        reason: String,
+        minIntervalMs: Long = SecondaryVideoFocusPolicy.AUX_CYCLE_MIN_INTERVAL_MS,
+    ) {
+        if (auxVideoLane == null) return
+        val handler = sendHandler ?: return
+        val now = SystemClock.elapsedRealtime()
+        val configured = auxSinkConfigured
+        if (!SecondaryVideoFocusPolicy.mayCycleAux(now, lastAuxCycleMs, configured, minIntervalMs)) {
+            if (!configured) AppLog.i("AapTransport: no auxiliary keyframe cycle before its setup ()")
+            return
         }
-        val channel = message.channel
-        if (videoBacklog.get() >= VIDEO_BACKLOG_LIMIT) {
-            // A phone that ignores its own window, or an ack we never got to send. Shed rather than
-            // allocate, and tell the assembler the run has a hole so a partial access unit is
-            // discarded instead of decoded as though it were whole. The ack still goes out, or the
-            // window closes for good and the picture never comes back.
-            if (videoShedTotal.getAndIncrement() == 0L) {
-                AppLog.w("AapTransport: the video thread is $VIDEO_BACKLOG_LIMIT messages behind, " +
-                    "shedding - see videoShed= on the transport dispatch line for how many")
+        lastAuxCycleMs = now
+        AppLog.i("AapTransport: cycling the auxiliary display's video focus for a keyframe ($reason)")
+        auxCycleStopExpected = true
+        send(VideoFocusEvent(gain = false, unsolicited = false, channel = Channel.ID_VID2))
+        handler.removeCallbacks(auxCycleGainRunnable)
+        handler.postDelayed(auxCycleGainRunnable, SecondaryVideoFocusPolicy.AUX_CYCLE_GAP_MS)
+    }
+
+    /** Whether the auxiliary sink stop just received was the one [requestAuxKeyframe] asked for. */
+    internal fun consumeAuxCycleStop(): Boolean {
+        val expected = auxCycleStopExpected
+        auxCycleStopExpected = false
+        return expected
+    }
+
+    /**
+     * Hands a video-channel message to its lane, and answers whether it was picture. False means
+     * control traffic on the video channel, which the caller handles.
+     */
+    internal fun dispatchVideo(message: AapMessage): Boolean =
+        if (message.channel == Channel.ID_VID2) {
+            auxLane()?.dispatch(message) ?: false
+        } else {
+            videoLane.dispatch(message)
+        }
+
+    /**
+     * The auxiliary lane, created on demand where one was advertised. Null means a channel we never
+     * offered or a closing transport, and the message is ignored so the main session never pays.
+     */
+    private fun auxLane(): VideoLane? {
+        auxVideoLane?.let { return it }
+        // Only a connection whose discovery offered the second sink opens its lane.
+        if (mediaSessions.codec(Channel.ID_VID2) == null) return null
+        if (closing) return null
+        val output = SecondScreenHub.announced ?: return null
+        // Opened here because only this session's service discovery says which output to open.
+        // Only the RTP push's own timed ask may cycle faster than the 5 s floor.
+        val askFloorMs = if (output == SecondScreenOutputPolicy.Output.RTP_PUSH) {
+            SecondaryVideoFocusPolicy.refreshCycleMinIntervalMs(settings.auxRtpRefreshMs)
+        } else SecondaryVideoFocusPolicy.AUX_CYCLE_MIN_INTERVAL_MS
+        SecondScreenHub.open(context, settings) { requestAuxKeyframe("the second screen asked for one", askFloorMs) }
+        // Recovery cycles focus on this channel alone, so the main picture never pays for it.
+        val onCorrupted = { requestAuxKeyframe("a corrupt frame") }
+        // A forwarding output gets the stream as it arrives and no decoder is built for it.
+        val video = if (SecondScreenOutputPolicy.decodesOnHeadUnit(output)) {
+            val auxDecoder = App.provide(context).requireAuxVideoDecoder()
+            synchronized(auxDecoder) {
+                auxDecoder.onDecoderError = auxDecoderErrorCallback
+                auxDecoder.onKeyframeStarved = auxKeyframeRecoveryCallback
+                auxDecoder.onFrameDropped = auxFrameDroppedCallback
             }
-            if (isPayload) dispatchVideoRunHoled(true)
-            if (acks) sendMediaAck(channel, ackSession)
-            return isPayload
+            auxDecoderWired = auxDecoder
+            AapVideo(auxDecoder, settings, onFrameCorrupted = onCorrupted)
+        } else {
+            AapVideo(null, settings, onAccessUnit = { buf, off, len -> SecondScreenHub.encoded()?.onAccessUnit(buf, off, len) },
+                onFrameCorrupted = onCorrupted)
         }
-        val size = message.size
-        val copy = obtainVideoBuffer(size)
-        System.arraycopy(message.data, 0, copy, 0, size)
-        val queued = AapMessage(channel, message.flags, message.type, message.dataOffset, size, copy)
-        videoBacklog.incrementAndGet()
-        handler.post {
-            try {
-                aapVideo.process(queued)
-            } catch (e: Exception) {
-                AppLog.e("Error processing video message", e)
-            } finally {
-                videoBacklog.decrementAndGet()
-                recycleVideoBuffer(copy)
-                if (acks) sendMediaAck(channel, ackSession)
-            }
+        // The aux sink is announced as H.264 only, so the main picture's codec does not apply.
+        auxAnnouncedCodec?.let(video::recordAnnouncedCodec)
+        val lane = VideoLane(
+            Channel.ID_VID2, video, AapThreadNames.VIDEO_AUX, ::currentMediaSession, ::sendMediaAck,
+        )
+        val opened = synchronized(lifecycleLock) {
+            // quit snapshots the workers under this lock, so a lane started here is always joined.
+            if (closing) return@synchronized false
+            auxVideoLane?.let { return it }
+            lane.start()
+            auxVideoLane = lane
+            true
         }
-        return isPayload
+        if (!opened) {
+            // quit may have closed the hub before the open above; this close leaves nothing open.
+            SecondScreenHub.close()
+            return null
+        }
+        AppLog.i("AapTransport: the auxiliary display's video lane is open")
+        return lane
     }
 
     /** Video messages handed over and not yet processed. See [TransportDispatchMonitor]. */
-    internal fun videoQueueDepth(): Int = videoBacklog.get()
+    internal fun videoQueueDepth(): Int = videoLane.queueDepth()
 
     /** Video messages shed for the life of this transport, because the backlog was at its ceiling. */
-    internal fun videoShedCount(): Long = videoShedTotal.get()
+    internal fun videoShedCount(): Long = videoLane.shedCount()
 
-    /**
-     * The reader's framing audit found a run short of the bytes its first fragment declared.
-     *
-     * Posted rather than called so it lands on the video thread in front of the run's last
-     * fragment, which is the message that consumes it. See [AapVideo.onFragmentRunHoled].
-     */
-    internal fun dispatchVideoRunHoled(discardAssembledUnit: Boolean) {
-        val handler = videoHandler ?: return
-        handler.post { aapVideo.onFragmentRunHoled(discardAssembledUnit) }
-    }
-
-    private fun obtainVideoBuffer(size: Int): ByteArray {
-        while (true) {
-            val pooled = videoBufferPool.poll() ?: return ByteArray(maxOf(size, MIN_VIDEO_BUFFER_BYTES))
-            if (pooled.size >= size) return pooled
+    /** The reader's audit found a run short on [channel]; each lane repairs only its own. */
+    internal fun dispatchVideoRunHoled(channel: Int, discardAssembledUnit: Boolean) {
+        when (channel) {
+            Channel.ID_VID -> videoLane.runHoled(discardAssembledUnit)
+            Channel.ID_VID2 -> auxVideoLane?.runHoled(discardAssembledUnit)
         }
-    }
-
-    private fun recycleVideoBuffer(buffer: ByteArray) {
-        if (videoBufferPool.size < VIDEO_BUFFER_POOL_LIMIT) videoBufferPool.offer(buffer)
     }
 
     /**
@@ -1009,10 +1246,10 @@ class AapTransport(
      * Must be followed by [startReading] (called after the projection surface is ready)
      * to actually start the message loop.
      */
-    internal fun startHandshake(connection: ProjectionConnection): Boolean {
+    internal fun startHandshake(connection: ProjectionConnection, usbIdentity: UsbRecoveryDevice?): Boolean {
         AppLog.i("Start Aap transport handshake for $connection")
         synchronized(lifecycleLock) {
-            if (closing || handshakeStarted) return false
+            if (closing || !presentationSession.isActive || handshakeStarted) return false
             handshakeStarted = true
             try {
                 this.connection = connection
@@ -1021,16 +1258,17 @@ class AapTransport(
                 resetSessionObservations()
                 resetMicrophone()
 
-                videoThread = HandlerThread("AapTransport:Handler::Video", Process.THREAD_PRIORITY_DISPLAY)
-                videoThread!!.start()
-                videoHandler = Handler(videoThread!!.looper)
+                lastAuxCycleMs = 0L
+                auxCycleStopExpected = false
 
-                sendThread = HandlerThread("AapTransport:Handler::Send", Process.THREAD_PRIORITY_AUDIO)
+                videoLane.start()
+
+                sendThread = HandlerThread(AapThreadNames.SEND, Process.THREAD_PRIORITY_AUDIO)
                 sendThread!!.start()
                 sendHandler = Handler(sendThread!!.looper, sendHandlerCallback)
                 sendHandler?.post { LegacyOptimizer.setHighPriority() }
 
-                pollThread = HandlerThread("AapTransport:Handler::Poll", Process.THREAD_PRIORITY_AUDIO)
+                pollThread = HandlerThread(AapThreadNames.POLL, Process.THREAD_PRIORITY_AUDIO)
                 pollThread!!.start()
                 pollHandler = Handler(pollThread!!.looper, pollHandlerCallback)
                 pollHandler?.post { LegacyOptimizer.setHighPriority() }
@@ -1043,7 +1281,7 @@ class AapTransport(
             }
         }
         val shook = try {
-            !closing && handshake(connection)
+            !closing && handshake(connection, usbIdentity)
         } finally {
             // quit can run on another thread and must not release shared SSL while this call
             // still uses it. Signal before returning to the manager's failure cleanup.
@@ -1056,6 +1294,9 @@ class AapTransport(
     internal fun retirePresentation() = synchronized(lifecycleLock) {
         pendingVideoFocus = null
         presentationSession.retire()
+        presentationController.close()
+        sendHandler?.removeCallbacks(keepaliveRunnable)
+        sendHandler?.removeCallbacks(mediaStatisticsTick)
         aapRead?.retirePresentation()
     }
 
@@ -1085,25 +1326,34 @@ class AapTransport(
             nightOverlayState
         )
         pollHandler?.sendEmptyMessage(MSG_POLL)
+        if (tlsWriter.isReady && connection is SocketProjectionConnection) {
+            sendHandler?.postDelayed(keepaliveRunnable, KEEPALIVE_INTERVAL_MS)
+        }
     }
 
-    private fun handshake(connection: ProjectionConnection): Boolean {
+    private fun handshake(connection: ProjectionConnection, usbIdentity: UsbRecoveryDevice?): Boolean {
         lastHandshakeFailure = HandshakeFailure.OTHER
+        // Logical retirement precedes physical disconnect. Do not start another handshake
+        // operation merely because the old socket or USB endpoint is still open.
+        fun ownerRetired() = closing || !presentationSession.isActive
+        fun retired() = ownerRetired() || !connection.isConnected
         try {
+            if (retired()) return false
             val isUsb = connection.type == ProjectionConnection.Type.USB
             // Increased delay for AA 16.4+ stability on USB - skip for Sockets
             if (isUsb) {
                 SystemClock.sleep(500)
             }
 
-            val version = Messages.versionRequest
             var ret = -1
             var attempt = 0
             var received = false
             var versionFrameSize = 0
-            // Separates "the peer is not answering" from "our own link broke". Only the first
-            // is worth reporting upwards: it is the one the user can do something about.
+            var openingResponse: AapVersionNegotiation.Result? = null
+            // Silence means an unanswered read on a live link, not a failed write, broken
+            // framing, or a version budget already exhausted before we could read.
             var peerSentBytes = false
+            var waitedForPeer = false
             var transportError = false
             var draining = isUsb
             var drained = 0
@@ -1111,11 +1361,13 @@ class AapTransport(
             // initial idle gap can split a stale packet; discarding its prefix loses alignment.
             val frames = HandshakeFrameReader(SystemClock::elapsedRealtime, if (isUsb) 100 else 1,
                 skipEncryptedFrames = true) { bytes, length, timeout ->
+                if (retired()) return@HandshakeFrameReader -1
                 val started = SystemClock.elapsedRealtime()
                 val count = connection.recvBlocking(bytes, length, timeout, false)
                 if (draining) {
                     if (count > 0) drained += count
                 } else {
+                    waitedForPeer = true
                     if (count > 0) peerSentBytes = true
                     if (HandshakeMessagePolicy.isReadError(count, SystemClock.elapsedRealtime() - started,
                             timeout, timeoutLooksLikeError = isUsb)) {
@@ -1126,12 +1378,12 @@ class AapTransport(
                 count
             }
             if (isUsb) {
-                // Discard complete old frames until the first idle read, at most 500 ms.
-                // The parser retains a partial header/body for the response window. Never
-                // drain TCP: its initial bytes may already belong to the new connection.
+                // Drain old frames until the first idle read, at most 500 ms. Finish any
+                // partial stale envelope later only for alignment, not as a reply to our
+                // request. Never drain TCP: its bytes belong to the new connection.
                 val drainDeadline = SystemClock.elapsedRealtime() + 500
                 try {
-                    while (connection.isConnected && frames.readFrame(drainDeadline, stopOnIdle = true) != null) {
+                    while (!retired() && frames.readFrame(drainDeadline, stopOnIdle = true) != null) {
                         // Complete cleartext frames predate our request; encrypted frames are
                         // skipped inside the reader using the same bounded wire lengths.
                     }
@@ -1143,31 +1395,37 @@ class AapTransport(
                     AppLog.i("Handshake: Discarding unframed USB data before version request")
                     frames.discardPendingFrame()
                     val discard = ByteArray(Messages.DEF_BUFFER_LENGTH)
-                    while (connection.isConnected && drainDeadline - SystemClock.elapsedRealtime() >= 100) {
+                    while (!retired() && drainDeadline - SystemClock.elapsedRealtime() >= 100) {
                         val n = try { connection.recvBlocking(discard, discard.size, 100, false) }
                             catch (_: Exception) { -1 }
                         if (n <= 0) break
                         drained += n
                     }
                 }
+                frames.skipPendingFrame()
                 if (drained > 0) {
                     AppLog.i("Handshake: Read $drained stale USB bytes before version request")
                 }
             }
             draining = false
+            if (retired()) return false
+            val peer = usbIdentity?.let(GalVersionPolicy::usbPeer)
+                ?: (connection as? SocketProjectionConnection)?.galVersionPeer()
+            val openingPlan = galVersionPolicy.opening(galCompatibilityMode, peer, SystemClock.elapsedRealtime())
+            val opening = openingPlan.profile
+            val requested = opening.version
+            val version = Messages.versionRequest(requested.major, requested.minor)
             AppLog.d("Handshake: Starting version request. TS: ${SystemClock.elapsedRealtime()}")
             // The first two receive windows allow 2 s each; the last uses the remaining
             // budget. Partial frames retain bytes without extending this overall deadline.
             val versionDeadline = SystemClock.elapsedRealtime() + HANDSHAKE_TIMEOUT_MS
             val versionRequests = HandshakeMessagePolicy.versionRequests(isUsb)
-            while (attempt < versionRequests && connection.isConnected) {
-                if (SystemClock.elapsedRealtime() >= versionDeadline) {
-                    AppLog.e("Handshake: Version exchange timed out after $attempt attempt(s).")
-                    return false
-                }
+            AppLog.i("Handshake: GAL request=$requested${openingPlan.logSuffix}")
+            while (attempt < versionRequests && !retired()) {
+                val remaining = versionDeadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0) break
                 attempt++
-                ret = connection.sendBlocking(version, version.size,
-                    minOf(2000L, versionDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(1).toInt())
+                ret = connection.sendBlocking(version, version.size, minOf(2000L, remaining).toInt())
                 AppLog.d("Handshake: Version request sent. ret: $ret. attempt: $attempt. TS: ${SystemClock.elapsedRealtime()}")
                 if (ret != version.size) {
                     AppLog.w("Handshake: Version request send failed (ret=$ret), attempt $attempt")
@@ -1180,7 +1438,7 @@ class AapTransport(
                     // Never extend this to TLS records, short positive writes, or unknown/small
                     // endpoints (full-speed bulk endpoints can have an 8-byte packet size).
                     val packetSize = (connection as? AbstractUsbProjectionConnection)?.outMaxPacketSize ?: 0
-                    if (ret < 0 && isUsb && connection.isConnected && version.size <= packetSize &&
+                    if (ret < 0 && isUsb && !retired() && version.size <= packetSize &&
                         attempt < versionRequests && versionDeadline - SystemClock.elapsedRealtime() > 200) {
                         SystemClock.sleep(200)
                         continue
@@ -1208,25 +1466,34 @@ class AapTransport(
                         lastHandshakeFailure = HandshakeFailure.TRANSPORT_ERROR
                         throw e
                     } ?: break
+                    if (retired()) return false
+                    // A blocking read can return its last bytes after its allowance. The
+                    // short USB retry windows are soft; the opening stage budget is not.
+                    if (SystemClock.elapsedRealtime() >= versionDeadline) break
                     if (HandshakeMessagePolicy.isTerminalResponse(frame)) {
                         AppLog.e("Handshake: peer terminated version negotiation")
                         return false
                     }
                     if (HandshakeMessagePolicy.isLateVersionResponse(frame)) {
                         val negotiated = AapVersionNegotiation.parse(frame, frame.size)
-                        if (negotiated == null || !negotiated.accepted) {
+                        if (negotiated != null && GalVersionPolicy.isLegacyRefusal(opening, negotiated)) {
+                            if (peer != null) {
+                                synchronized(lifecycleLock) {
+                                    if (retired()) return false
+                                    galVersionPolicy.noteRefusal(peer, SystemClock.elapsedRealtime())
+                                }
+                                AppLog.i("Handshake: GAL 1.2 available on the next retry of this peer")
+                            } else {
+                                AppLog.i("Handshake: GAL peer has no usable retry identity; use the compatibility setting")
+                            }
+                        }
+                        if (negotiated == null || !negotiated.accepted || !negotiated.version.wellFormed ||
+                            (opening == GalProfile.COMPATIBILITY && negotiated.version < requested)) {
                             AppLog.e("Handshake: rejected VERSION_RESPONSE: " +
                                 (negotiated?.let { "${it.major}.${it.minor}, ${it.statusName}" } ?: "malformed body"))
                             return false
                         }
-                        negotiatedVersion = negotiated
-                        AppLog.i("Handshake: the phone selected ${negotiated.major}.${negotiated.minor} " +
-                            "(we asked for ${AapVersionNegotiation.ANNOUNCED_MAJOR}.${AapVersionNegotiation.ANNOUNCED_MINOR}), status ${negotiated.statusName}")
-                        negotiated.requestedConfig?.let {
-                            AppLog.i("Handshake: the phone asks for ping timeout " +
-                                "${it.pingConfiguration.timeoutMs}ms, read timeout " +
-                                "${it.wirelessTcpConfiguration.socketReadTimeoutMs}ms")
-                        }
+                        openingResponse = negotiated
                         received = true
                         versionFrameSize = frame.size
                         break
@@ -1238,35 +1505,61 @@ class AapTransport(
                              "(ch=$ch, type=0x${type.toString(16)}, len=${frame.size}). " +
                              "Waiting for VERSION_RESPONSE.")
                 }
-                if (received) break
+                if (received || retired() || SystemClock.elapsedRealtime() >= versionDeadline) break
                 AppLog.w("Handshake: No VERSION_RESPONSE within ${if (attempt < versionRequests) "2s" else "the handshake budget"} (attempt $attempt), ret=$ret")
-                SystemClock.sleep(200)
+                if (attempt < versionRequests) SystemClock.sleep(200)
             }
 
             if (!received) {
                 AppLog.e("Handshake: Version request/response failed after $attempt attempt(s). last ret: $ret")
                 lastHandshakeFailure = HandshakeMessagePolicy.versionFailure(peerSentBytes, transportError)
-                // A tunnel can retire before the first send, or between timed-out reads.
-                // Silence describes a live link on which a request was actually attempted.
-                if (lastHandshakeFailure == HandshakeFailure.PEER_SILENT && !(attempt > 0 && connection.isConnected)) {
+                if (lastHandshakeFailure == HandshakeFailure.PEER_SILENT && (!waitedForPeer || retired())) {
                     lastHandshakeFailure = HandshakeFailure.OTHER
                 }
                 if (lastHandshakeFailure == HandshakeFailure.PEER_SILENT) {
-                    AppLog.e(
-                        "Handshake: the peer accepted the connection and then sent nothing at all. " +
-                            "Our link is fine: every read timed out rather than failing. On the head " +
-                            "unit server path this is Android Auto's own side. It hands each accepted " +
-                            "connection to its car service and waits there with no timeout, so " +
-                            "restarting the server does not clear it. Force stop Android Auto on the " +
-                            "phone, and reboot it if that does not help."
-                    )
+                    AppLog.e("Handshake: no peer bytes arrived before the opening version deadline")
                 }
                 return false
             }
+            val openingReply = checkNotNull(openingResponse)
+            val selected = GalVersionPolicy.select(opening, openingReply.version)
+            if (retired()) return false
+            val session = if (selected == opening) GalSessionProfile(opening, openingReply) else {
+                // The phone keeps the last request before TLS, so a lower profile is requested
+                // again on this connection rather than inferred from the opening reply.
+                val final = GalFinalVersionRequest(frames, SystemClock::elapsedRealtime, { bytes, timeout ->
+                    if (retired()) throw java.io.IOException("GAL final request retired")
+                    connection.sendBlocking(bytes, bytes.size, timeout).also { ret = it }
+                }, { AppLog.i("Handshake: $it") })
+                // A recovered opening write error says nothing about this exchange.
+                transportError = false
+                try {
+                    val finalDeadline = SystemClock.elapsedRealtime() + HANDSHAKE_TIMEOUT_MS
+                    final.request(selected, finalDeadline, possibleOpeningReplies = attempt - 1)
+                        .also { versionFrameSize = final.responseSize }
+                } catch (e: java.io.IOException) {
+                    if (ownerRetired()) return false
+                    AppLog.e("Handshake: ${e.message}")
+                    lastHandshakeFailure = HandshakeMessagePolicy.versionFailure(peerSentBytes,
+                        transportError || final.transportFailed)
+                    return false
+                }
+            }
+            if (retired()) return false
+            val contract = GalConnectionContract.resolve(session, displaySettings)
+            galContract = contract
+            // Legacy profiles cannot request timing controls later. Do not install
+            // per-frame platform feedback callbacks for their ordinary video path.
+            aapVideo.bindPresentationController(
+                if (contract.media.optionsFor(Channel.ID_VID).embedded) presentationController else null)
+            AppLog.i("Handshake: GAL opening request=$requested, peer=${openingReply.version}; " +
+                "active profile=${session.requestedVersion}, final peer=${session.finalResponse.version}, " +
+                "status=${session.finalResponse.statusName}")
             AppLog.i("Handshake: Version response recv ret: %d", versionFrameSize)
-            lastHandshakeFailure = HandshakeFailure.SSL
 
             AppLog.d("Handshake: Starting SSL handshake via performHandshake(). TS: ${SystemClock.elapsedRealtime()}")
+            if (retired()) return false
+            lastHandshakeFailure = HandshakeFailure.SSL
             if (!ssl.performHandshake(connection)) {
                 AppLog.e("Handshake: SSL performHandshake failed.")
                 return false
@@ -1285,6 +1578,7 @@ class AapTransport(
             AppLog.d("Handshake: SSL handshake complete. TS: ${SystemClock.elapsedRealtime()}")
             // Status = OK
             val status = Messages.statusOk
+            if (retired()) return false
             ret = connection.sendBlocking(status, status.size, 2000)
             AppLog.d("Handshake: Status OK sent. ret: $ret. TS: ${SystemClock.elapsedRealtime()}")
             if (ret != status.size || !tlsWriter.activate()) {
@@ -1315,6 +1609,7 @@ class AapTransport(
 
         if (aapKeyCode == KeyEvent.KEYCODE_UNKNOWN) {
             AppLog.i("Unknown: $keyCode")
+            return
         }
 
         val ts = SystemClock.elapsedRealtime()
@@ -1330,9 +1625,27 @@ class AapTransport(
     }
 
     fun send(sensor: SensorEvent): Boolean {
-        if (isAlive && startedSensors.contains(sensor.sensorType)) {
-            send(sensor as AapMessage)
-            return true
+        val handler = sendHandler
+        if (isAlive && tlsWriter.isReady && handler != null) {
+            val queued = sensorSubscriptions.enqueue(sensor.sensorType, sensor)
+            if (queued != null) {
+                if (!queued.schedule) return true
+                // Keep the newest value while paced, including a final GPS fix with no
+                // later callback to wake it. Unsubscribe invalidates the delivery ticket.
+                val posted = handler.post(object : Runnable {
+                    override fun run() {
+                        if (closing) return
+                        val delivery = sensorSubscriptions.take(queued.ticket, System.nanoTime())
+                        if (delivery.waitNs > 0) {
+                            if (!handler.postDelayed(this, 1 + (delivery.waitNs - 1) / 1_000_000)) {
+                                sensorSubscriptions.cancelQueued(queued.ticket)
+                            }
+                        } else delivery.value?.let { sendEncryptedMessage(it.data, it.size) }
+                    }
+                })
+                if (!posted) sensorSubscriptions.cancelQueued(queued.ticket)
+                return posted
+            }
         }
         noteDroppedSensorEvent(sensor.sensorType)
         return false
@@ -1354,7 +1667,24 @@ class AapTransport(
             return
         }
         lastSensorDropLogMs = now
-        AppLog.i("AapTransport: dropping sensor events, isAlive=$isAlive startedSensors=$startedSensors droppedByType=$droppedSensorEvents")
+        AppLog.i("AapTransport: dropping sensor events, isAlive=$isAlive startedSensors=${sensorSubscriptions.activeTypes()} droppedByType=$droppedSensorEvents")
+    }
+
+    internal fun sendSensorResponse(message: AapMessage): Boolean =
+        !closing && tlsWriter.isReady && aapRead != null && enqueueMessage(message)
+
+    /** True means queued. On the writer, null skips a stale message; only a completed TLS write is sent. */
+    private inline fun sendIfCurrent(
+        crossinline messageIfCurrent: () -> AapMessage?,
+        crossinline onComplete: (sent: Boolean) -> Unit = {},
+    ): Boolean {
+        if (!tlsWriter.isReady) return false
+        return sendHandler?.post {
+            if (closing || !presentationSession.isActive || !tlsWriter.isReady) return@post
+            val message = messageIfCurrent()
+            if (message == null) onComplete(false)
+            else if (sendEncryptedMessage(message.data, message.size) == AapTlsWriter.Result.SENT) onComplete(true)
+        } == true
     }
 
     fun send(message: AapMessage) {
@@ -1365,6 +1695,14 @@ class AapTransport(
         // Channel 0 (Control) handles handshake, discovery and channel open negotiation.
         if (message.channel != Channel.ID_CTR && aapRead == null) {
             AppLog.w("AapTransport: dropping message on channel ${message.channel} before read loop is active")
+            return
+        }
+        // Every touch, key and scroll from every source (screen, keymap, media session, automation
+        // broadcasts) passes here, so this is where a locked unit holds them back.
+        if (message.channel == Channel.ID_INP && message.type == Input.MsgType.EVENT_VALUE &&
+            !LockedInputPolicy.allows(LockedInputPolicy.engaged, LockedInputPolicy.mediaKeys,
+                (message as? KeyCodeEvent)?.keycode)) {
+            if (AppLog.LOG_VERBOSE) AppLog.v("AapTransport: unit is locked, input event not sent")
             return
         }
         if (message.channel == Channel.ID_VID && message.type == Media.MsgType.MEDIA_MESSAGE_VIDEO_FOCUS_NOTIFICATION_VALUE) {
@@ -1419,24 +1757,34 @@ class AapTransport(
         }
     }
 
+    internal fun videoDecoderHasSurface(): Boolean = videoDecoder.hasSurface()
+
     internal fun gainVideoFocus() {
         context.sendBroadcast(ProjectionActivityRequest())
     }
 
-    internal fun sendMediaAck(channel: Int, sessionId: Int = getSessionId(channel)) {
+    internal fun sendUnsolicitedAudioFocusLoss() {
+        val notification = Control.AudioFocusNotification.newBuilder()
+            .setFocusState(Control.AudioFocusNotification.AudioFocusStateType.STATE_LOSS)
+            .setUnsolicited(true)
+            .build()
+        AppLog.i("AapTransport: sending unsolicited AudioFocusNotification: STATE_LOSS")
+        send(
+            AapMessage(
+                Channel.ID_CTR,
+                Control.ControlMsgType.MESSAGE_AUDIO_FOCUS_NOTIFICATION_VALUE,
+                notification
+            )
+        )
+        onAudioFocusStateChanged?.invoke(false)
+    }
+
+    internal fun captureMediaAck(channel: Int): Int? = mediaSessions.ackSession(channel)
+
+    /** Capture the wire ID at receipt; local decode generations do not establish wire credit epochs. */
+    internal fun sendMediaAck(channel: Int, sessionId: Int) {
         send(MediaAck(channel, sessionId))
     }
-
-    internal fun setSessionId(channel: Int, sessionId: Int) {
-        sessionIds.put(channel, sessionId)
-    }
-
-    /**
-     * The session id a MediaStart left for [channel], or 0 if the phone never sent one.
-     *
-     * MicrophoneRequest uses a capture-session identity, separate from this sink table.
-     */
-    internal fun getSessionId(channel: Int): Int = sessionIds.get(channel)
 
     /**
      * A monotonic microsecond clock, which is the unit every other AAP media producer stamps with.
@@ -1459,22 +1807,11 @@ class AapTransport(
     companion object {
         private const val MSG_POLL = 1
         private const val MSG_SEND = 2
+        private const val KEEPALIVE_INTERVAL_MS = 1_000L
+        private const val USB_PROBE_REPLY_MS = 4_000L
 
-        /** Pooled video payload copies: enough for a fragment run and the one behind it. */
-        /**
-         * Messages the video thread may be behind before the transport sheds.
-         *
-         * The real ceiling, not a backstop: we announce 12 messages on wireless and 16 on USB, and a
-         * phone held at 200ms a frame reached 256 in under three minutes, 21x the window. Sized so
-         * the worst case is about 16 MB of copies rather than the 350 MB a run with no ceiling
-         * reached. Only that artificial hold has reached it; the same route off it sits at 2 to 5.
-         */
-        private const val VIDEO_BACKLOG_LIMIT = 256
-
-        private const val VIDEO_BUFFER_POOL_LIMIT = 8
-        private const val MIN_VIDEO_BUFFER_BYTES = 64 * 1024
-        // Maximum wall-clock time allowed for the version-exchange phase of the AAP handshake.
-        // Prevents the retry loop from blocking for minutes on an unresponsive USB device.
+        private val galVersionPolicy = GalVersionPolicy()
+        // Each version exchange has its own wall-clock budget; retries do not extend it.
         private const val HANDSHAKE_TIMEOUT_MS = 10_000L
         private const val SENSOR_DROP_LOG_INTERVAL_MS = 30_000L
     }

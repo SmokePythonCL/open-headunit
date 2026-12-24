@@ -96,8 +96,8 @@ android {
         applicationId = "com.andrerinas.headunitrevived"
         minSdk = 21
         targetSdk = 36
-        versionCode = 123
-        versionName = "4.0.0"
+        versionCode = 133
+        versionName = "4.2.2"
         setProperty("archivesBaseName", "${applicationId}_${versionName}")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         multiDexEnabled = true
@@ -183,7 +183,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
-                getDefaultProguardFile("proguard-android.txt"),
+                getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-project.txt"
             )
 
@@ -226,11 +226,30 @@ android {
         disable += "FragmentLiveDataObserve"
         disable += "FragmentBackPressedCallback"
         disable += "FragmentAddMenuProvider"
+
+        // CI passes -PlintGate: only the checks that crash old units or break a locale's format
+        // string, failing on any finding the baseline does not already list.
+        if (providers.gradleProperty("lintGate").isPresent) {
+            val gate = setOf(
+                "NewApi", "InlinedApi", "StringFormatMatches", "StringFormatInvalid",
+                // Crashes on Android 12 to 14 with targetSdk 36: Bluetooth permissions, receiver and
+                // PendingIntent flags, implicit intents, foreground service and exact alarm permissions.
+                "MissingPermission", "UnspecifiedRegisterReceiverFlag", "UnspecifiedImmutableFlag",
+                "MutableImplicitPendingIntent", "UnsafeImplicitIntentLaunch", "ForegroundServicePermission",
+                "ScheduleExactAlarm",
+            )
+            checkOnly += gate
+            error += gate
+            baseline = file("lint-baseline-gate.xml")
+            abortOnError = true
+        }
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
+        // minSdk 16: D8 rewrites Java 8 library calls (removeIf, Map.forEach, java.time) to a bundled copy.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     applicationVariants.all {
@@ -252,6 +271,8 @@ dependencies {
     // Conscrypt (Flavor specific: 2.6.1 for Playstore 16KB alignment; 2.5.3 for Github minSdk 16)
     "playstoreImplementation"("org.conscrypt:conscrypt-android:2.6.1")
     "githubImplementation"("org.conscrypt:conscrypt-android:2.5.3")
+    // Native CarPlay: X25519, Ed25519, HKDF and ChaCha20-Poly1305. Both flavors, so shared code compiles.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
 
     implementation("com.google.protobuf:protobuf-java:3.25.5")
     implementation("androidx.activity:activity-ktx:1.8.2")
@@ -281,6 +302,7 @@ dependencies {
 
     // Multidex
     implementation("androidx.multidex:multidex:2.0.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
     // Navigation Component
     implementation("androidx.navigation:navigation-fragment-ktx:2.3.5")
@@ -314,4 +336,12 @@ kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_1_8)
     }
+}
+
+// Two test JVMs cut the local suite from about 2.5 to 1.7 minutes; both orders pass.
+// Robolectric loads multiple Android SDKs plus the merged resource table across 6,800+ tests,
+// which exceeds Gradle's default 512 MB worker heap.
+tasks.withType<Test>().configureEach {
+    maxParallelForks = 2
+    maxHeapSize = "1536m"
 }

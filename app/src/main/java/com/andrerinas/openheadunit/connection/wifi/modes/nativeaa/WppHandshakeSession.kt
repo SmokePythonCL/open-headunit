@@ -31,12 +31,22 @@ enum class WppStage {
     NEW,
     /** [WppMessageType.VERSION_REQUEST] is out; waiting for the phone's version, briefly. */
     AWAIT_VERSION,
+    /**
+     * "Always" only: the phone is known but the driver has not picked it. Nothing goes out until
+     * [WppEvent.Picked]; [WppHandshakeSession.PICK_HOLD_MS] frees a half-open socket.
+     */
+    AWAIT_PICK,
     /** Waiting for this head unit's own WiFi credentials to become available. */
     AWAIT_CREDENTIALS,
     /** [WppMessageType.START_REQUEST] is out; waiting for the phone to ask for credentials. */
     AWAIT_INFO_REQUEST,
     /** Credentials delivered; the phone is associating, doing WPS and getting a DHCP lease. */
     SETTLING,
+    /**
+     * The phone reported a good join after Type 3, on a transport that sets a short bound: it has
+     * joined and its session is due. Ends as [SETTLING] does.
+     */
+    JOINED,
     /** The session landed and the phone's channel stays open for it, answering its pings. */
     HOLDING,
     /** The phone's projection session landed, or a held channel was released. */
@@ -67,7 +77,9 @@ sealed class WppEvent {
     object SettleTimeout : WppEvent()
     /** The network the phone was sent has been taken down, so its join can no longer succeed. */
     object NetworkWithdrawn : WppEvent()
-    /** The phone closed the channel. Only acted on in [WppStage.HOLDING]. */
+    /** The driver picked this phone, so a gated exchange may send Type 1. Before Type 5 it is latched. */
+    object Picked : WppEvent()
+    /** The phone closed the channel. Acted on in [WppStage.HOLDING] and [WppStage.AWAIT_PICK]. */
     object PeerClosed : WppEvent()
     /** The projection session this channel was held for has ended. */
     object SessionEnded : WppEvent()
@@ -80,6 +92,8 @@ sealed class WppEvent {
 sealed class WppAction {
     object SendVersionRequest : WppAction()
     object SendStartRequest : WppAction()
+    /** A gated exchange now waits for the driver's pick. Nothing is sent. */
+    object AwaitPick : WppAction()
     /** Send the credentials. In [WppStage.SETTLING] this is a re-send of the same ones. */
     object SendInfoResponse : WppAction()
     /**
@@ -89,6 +103,8 @@ sealed class WppAction {
     object SendPingResponse : WppAction()
     /** The phone is still working on it — push the settling deadline out. */
     object ExtendSettle : WppAction()
+    /** The phone joined; wait the short bound for its session. */
+    object AwaitSession : WppAction()
     object CompleteSuccess : WppAction()
     /**
      * [phoneWasSilent] is true when the phone never sent a single message — the signature of a
@@ -147,10 +163,20 @@ class WppHandshakeSession(
      * there is nothing to hold.
      */
     private val holdsChannel: Boolean = false,
-    private val versionNegotiated: Boolean = false
+    private val versionNegotiated: Boolean = false,
+    /** The wait in [WppStage.JOINED], or null for the transports that keep the [WppStage.SETTLING] rules. */
+    private val joinedTimeoutMs: Long? = null,
+    /** True in "Always" over TCP: Type 1 and Type 3 wait for [WppEvent.Picked]. */
+    private val gatesOnPick: Boolean = false
 ) {
 
     companion object {
+        /** Read step of the inbound queue while the exchange runs. */
+        const val EXCHANGE_POLL_MS = 25L
+
+        /** Read step of a held channel: one ping a second needs no faster read. */
+        const val HOLDING_POLL_MS = 250L
+
         /** How long to wait for the phone's version response before carrying on without it.
          *  Short on purpose: it must not eat into the phone's own ~12 s first-message budget. */
         const val VERSION_RESPONSE_TIMEOUT_MS = 3_000L
@@ -158,6 +184,12 @@ class WppHandshakeSession(
         /** How long the phone has to ask for credentials after [WppMessageType.START_REQUEST].
          *  Unchanged from the value this replaces. */
         const val INFO_REQUEST_TIMEOUT_MS = 15_000L
+
+        /**
+         * The longest a gated exchange waits for a pick: 2.5 times the phone's own 12 s first-message
+         * window, so a live phone closes first and only a half-open socket is freed.
+         */
+        const val PICK_HOLD_MS = 30_000L
 
         /** How much longer to wait each time the phone says it is still joining. */
         const val SETTLE_EXTENSION_MS = 15_000L
@@ -184,6 +216,15 @@ class WppHandshakeSession(
     /** Credentials arrived while we were still waiting on the version response. */
     private var credentialsLatched = false
 
+    /** The pick landed before Type 5, so the gated session skips [WppStage.AWAIT_PICK]. */
+    private var pickLatched = false
+
+    /** Whether this exchange sent Type 3: only then is a join report a join of the credentials we sent. */
+    private var sentInfoResponse = false
+
+    /** True while the phone's session is due: after a join report or inside the settling window. */
+    val awaitsSession: Boolean get() = stage == WppStage.SETTLING || stage == WppStage.JOINED
+
     /** Total time allowed in [WppStage.SETTLING], grown by [WppAction.ExtendSettle]. */
     private var settleBudgetMs = NativeHandoffPolicy.SETTLE_TIMEOUT_MS
 
@@ -194,12 +235,18 @@ class WppHandshakeSession(
      */
     fun currentStageTimeoutMs(): Long? = when (stage) {
         WppStage.AWAIT_VERSION -> VERSION_RESPONSE_TIMEOUT_MS
+        WppStage.AWAIT_PICK -> PICK_HOLD_MS
         WppStage.AWAIT_INFO_REQUEST -> INFO_REQUEST_TIMEOUT_MS
         WppStage.SETTLING -> settleBudgetMs
+        WppStage.JOINED -> joinedTimeoutMs
         // AWAIT_CREDENTIALS is bounded by the caller's own credential wait, which ends in
         // CredentialsReady or CredentialsUnavailable; NEW, HOLDING, DONE and FAILED never expire.
         else -> null
     }
+
+    /** How long the caller sleeps between reads of the inbound queue in this stage. */
+    fun pollStepMs(): Long =
+        if (stage == WppStage.HOLDING) HOLDING_POLL_MS else EXCHANGE_POLL_MS
 
     /** True once the exchange is over, either way. */
     fun isTerminal(): Boolean = stage == WppStage.DONE || stage == WppStage.FAILED
@@ -234,9 +281,10 @@ class WppHandshakeSession(
         return when (stage) {
             WppStage.NEW -> onNew(event)
             WppStage.AWAIT_VERSION -> onAwaitVersion(event)
+            WppStage.AWAIT_PICK -> onAwaitPick(event)
             WppStage.AWAIT_CREDENTIALS -> onAwaitCredentials(event)
             WppStage.AWAIT_INFO_REQUEST -> onAwaitInfoRequest(event)
-            WppStage.SETTLING -> onSettling(event)
+            WppStage.SETTLING, WppStage.JOINED -> onSettling(event)
             WppStage.HOLDING, WppStage.DONE, WppStage.FAILED -> emptyList()
         }
     }
@@ -254,7 +302,7 @@ class WppHandshakeSession(
 
     private fun onNew(event: WppEvent): List<WppAction> = when (event) {
         is WppEvent.SocketReady -> {
-            if (versionNegotiated) enterAwaitCredentials() else {
+            if (versionNegotiated) leaveVersionStage() else {
                 stage = WppStage.AWAIT_VERSION
                 listOf(WppAction.SendVersionRequest)
             }
@@ -266,20 +314,35 @@ class WppHandshakeSession(
 
     private fun onAwaitVersion(event: WppEvent): List<WppAction> = when {
         event is WppEvent.MessageReceived && event.type == WppMessageType.VERSION_RESPONSE ->
-            enterAwaitCredentials()
+            leaveVersionStage()
         // No answer to type 4. Phones complete the rest of the exchange without it, so carrying
         // on beats failing on an optional step.
-        event is WppEvent.StageTimeout -> enterAwaitCredentials()
+        event is WppEvent.StageTimeout -> leaveVersionStage()
+        event is WppEvent.Picked -> { pickLatched = true; emptyList() }
         // Some phones skip the version response and ask for credentials straight away. Latch it:
         // still answered, just not before type 1 goes out.
         event is WppEvent.MessageReceived && event.type == WppMessageType.INFO_REQUEST -> {
             pendingInfoRequest = true
-            enterAwaitCredentials()
+            leaveVersionStage()
         }
         // Hold credentials that resolve early rather than jumping the queue: ordering 4 before 1
         // is the only reason to send type 4 at all.
         event is WppEvent.CredentialsReady -> { credentialsLatched = true; emptyList() }
         event is WppEvent.CredentialsUnavailable -> fail("no WiFi credentials to hand the phone")
+        else -> emptyList()
+    }
+
+    /** Nothing goes out here: Type 1 and Type 3 wait for [WppEvent.Picked]. */
+    private fun onAwaitPick(event: WppEvent): List<WppAction> = when {
+        event is WppEvent.Picked -> enterAwaitCredentials()
+        event is WppEvent.MessageReceived && event.type == WppMessageType.INFO_REQUEST -> {
+            pendingInfoRequest = true
+            emptyList()
+        }
+        event is WppEvent.CredentialsReady -> { credentialsLatched = true; emptyList() }
+        event is WppEvent.CredentialsUnavailable -> fail("no WiFi credentials to hand the phone")
+        event is WppEvent.PeerClosed -> fail("the phone closed the channel while the driver had not picked it")
+        event is WppEvent.StageTimeout -> fail("the driver did not pick this phone within ${PICK_HOLD_MS / 1000}s")
         else -> emptyList()
     }
 
@@ -296,7 +359,7 @@ class WppHandshakeSession(
     private fun onAwaitInfoRequest(event: WppEvent): List<WppAction> = when {
         event is WppEvent.MessageReceived && event.type == WppMessageType.INFO_REQUEST -> {
             stage = WppStage.SETTLING
-            listOf(WppAction.SendInfoResponse)
+            sendInfoResponse()
         }
         event is WppEvent.MessageReceived && event.type == WppMessageType.START_RESPONSE ->
             if (isFailureStatus(event.status)) {
@@ -336,15 +399,24 @@ class WppHandshakeSession(
                     joinRefused = event.type == WppMessageType.CONNECT_STATUS
                 ) + WppAction.ResumePoke
             } else if (event.type == WppMessageType.CONNECT_STATUS) {
-                extendSettle()
+                when {
+                    stage == WppStage.JOINED -> emptyList()
+                    joinedTimeoutMs != null && sentInfoResponse -> {
+                        stage = WppStage.JOINED
+                        listOf(WppAction.AwaitSession)
+                    }
+                    else -> extendSettle()
+                }
             } else {
                 // A successful type 7 is an acknowledgement, not progress on the join.
                 emptyList()
             }
         // aa-proxy-rs re-sends the credentials when the phone asks twice; a phone that asks again
         // has not given up, and refusing it would strand a handoff that could still complete.
-        event is WppEvent.MessageReceived && event.type == WppMessageType.INFO_REQUEST ->
-            listOf(WppAction.SendInfoResponse)
+        event is WppEvent.MessageReceived && event.type == WppMessageType.INFO_REQUEST -> {
+            stage = WppStage.SETTLING
+            sendInfoResponse()
+        }
         // Some platforms drop an emptied group the moment the phone's first try leaves it, and
         // the phone then hunts the old name until it gives up. Ending now hands it the new one.
         event is WppEvent.NetworkWithdrawn ->
@@ -355,6 +427,13 @@ class WppHandshakeSession(
             listOf(WppAction.ResumePoke)
         }
         else -> emptyList()
+    }
+
+    /** Past the version step: a gated session waits for the pick, any other goes on to credentials. */
+    private fun leaveVersionStage(): List<WppAction> {
+        if (!gatesOnPick || pickLatched) return enterAwaitCredentials()
+        stage = WppStage.AWAIT_PICK
+        return listOf(WppAction.AwaitPick)
     }
 
     /** Enter [WppStage.AWAIT_CREDENTIALS], acting immediately if the credentials already landed. */
@@ -369,11 +448,16 @@ class WppHandshakeSession(
             // It asked while the network was still coming up: answer both back to back rather
             // than wait for it to ask again.
             stage = WppStage.SETTLING
-            listOf(WppAction.SendStartRequest, WppAction.SendInfoResponse)
+            listOf(WppAction.SendStartRequest) + sendInfoResponse()
         } else {
             stage = WppStage.AWAIT_INFO_REQUEST
             listOf(WppAction.SendStartRequest)
         }
+    }
+
+    private fun sendInfoResponse(): List<WppAction> {
+        sentInfoResponse = true
+        return listOf(WppAction.SendInfoResponse)
     }
 
     private fun extendSettle(): List<WppAction> {
