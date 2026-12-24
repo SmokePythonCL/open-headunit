@@ -1944,13 +1944,15 @@ class HomeFragment : Fragment() {
         val hasP2p = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
         val btAdapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
         val btEnabled = btAdapter?.isEnabled == true
+        // Android 12+ throws here without BLUETOOTH_CONNECT.
+        val btName = try { btAdapter?.name } catch (e: SecurityException) { null } ?: "HU"
         val board = android.os.Build.BOARD + " / " + android.os.Build.HARDWARE
 
         val msg = buildString {
             appendLine("Hardware: $board")
             appendLine("Wi-Fi Radio: ${if (wifiEnabled) "Enabled" else "Disabled"}")
             appendLine("Wi-Fi Direct (P2P): ${if (hasP2p) "Feature declared (Allwinner XRadio may report P2pNotSupportedState; Hotspot/Client STA recommended)" else "Not supported (use Hotspot / Client STA)"}")
-            appendLine("Bluetooth: ${if (btEnabled) "Enabled (${btAdapter?.name ?: "HU"})" else "Disabled"}")
+            appendLine("Bluetooth: ${if (btEnabled) "Enabled ($btName)" else "Disabled"}")
             appendLine("AA Wi-Fi Mode: ${appSettings.wifiConnectionMode}")
             appendLine("CarPlay Software Receiver: ${if (appSettings.enableCarPlay) (if (appSettings.carPlayWirelessEnabled) "USB + Wireless" else "USB only") else "Disabled"}")
             appendLine("Last Connected Protocol: ${appSettings.lastConnectedProtocol}")
