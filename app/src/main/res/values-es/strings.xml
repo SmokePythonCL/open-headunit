@@ -2153,7 +2153,8 @@
     <string name="vehicle_telemetry_capture_ecu">Consultar / Capturar ECU</string>
     <string name="vehicle_settings_title">Ajustes del Vehículo (ECU / BCM)</string>
     <string name="vehicle_settings_desc">Luces Follow-Me-Home, cierres, mantenimiento y clima rápido (0x8A)</string>
-    <string name="vehicle_settings_sync_requested">Consulta enviada al BCM (0x90)</string>
+    <string name="vehicle_settings_write_refused">No enviado: este CANbox no tiene un comando conocido para ese ajuste</string>
+    <string name="vehicle_settings_sync_requested">Consulta enviada a la ECU (0x10A → 0x27/0x29/0x40/0x41/0x7D → 0x10B)</string>
     <string name="vehicle_settings_synced_ecu">Estado: Sincronizado con ECU/BCM del vehículo</string>
     <string name="vehicle_settings_local_cache">Estado: Caché local (esperando respuesta de la ECU)</string>
     <string name="vehicle_settings_lighting_header">Iluminación Exterior e Interior</string>

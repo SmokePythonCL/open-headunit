@@ -2109,6 +2109,7 @@
     <string name="vehicle_telemetry_capture_ecu">Query / Capture ECU</string>
     <string name="vehicle_settings_title">Vehicle Settings (ECU / BCM)</string>
     <string name="vehicle_settings_desc">Follow-Me-Home lights, locks, ADAS, ambient light, maintenance &amp; quick climate</string>
+    <string name="vehicle_settings_write_refused">Not sent: this CANbox has no known command for that setting</string>
     <string name="vehicle_settings_sync_requested">ECU state query sent (0x10A → 0x27/0x29/0x40/0x41/0x7D → 0x10B)</string>
     <string name="vehicle_settings_synced_ecu">Status: Synced with vehicle ECU/BCM</string>
     <string name="vehicle_settings_local_cache">Status: Using local cache (waiting for ECU readback)</string>

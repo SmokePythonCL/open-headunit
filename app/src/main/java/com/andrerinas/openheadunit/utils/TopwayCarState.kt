@@ -59,6 +59,11 @@ object TopwayCarState {
     /** Raise (`02:Raise / FF:Dongfeng`) vehicle body & lighting telemetry frame ID (`0x7D`). */
     const val CAN_CMD_DFM_VEHICLE_INFO = 0x7D
 
+    /** Sub-frames of [CAN_CMD_DFM_VEHICLE_INFO] read in more than one place; see [parseDfmTelemetry]. */
+    private const val DFM_SUB_LIGHTS = 0x01
+    private const val DFM_SUB_STATUS = 0x06
+    private const val DFM_SKYLIGHT_CLOSED = 1
+
     /** Raise (`02:Raise / FF:Dongfeng`) vehicle fault/failure diagnostic frame ID (`0x41`). */
     const val CAN_CMD_DFM_FAULT = 0x41
 
@@ -95,7 +100,6 @@ object TopwayCarState {
         val rightTurnSignal: Boolean = false,
         val frontFog: Boolean = false,
         val rearFog: Boolean = false,
-        val wiperLevel: Int = 0,
     )
 
     data class DoorLocksState(
@@ -106,6 +110,7 @@ object TopwayCarState {
     )
 
     data class WheelPulsesState(
+        val perTurn: Int = 0,
         val frontLeft: Int = 0,
         val frontRight: Int = 0,
         val rearLeft: Int = 0,
@@ -132,15 +137,19 @@ object TopwayCarState {
     enum class DfmProtocolVariant {
         /** Standard Dongfeng (`Dfjy17RZCActivity`): writes via `0x80` / `0x87` / `0x89`. */
         DFJY17,
-        /** Fengon (`Dffg360RZCActivity` / `DffgS560RZCActivity` / `Dffg_X5_RZCActivity`): writes via `0x97`. */
+        /** Fengon (`Dffg360RZCActivity` / `DffgS560RZCActivity` / `Dffg_X5_RZCActivity`): writes via `0x97`, not supported here. */
         DFFG_97,
     }
 
     data class DfmWriteCommand(
         val cmd: Int,
-        val sub: Int,
+        /** Null for the commands whose payload is the value alone. */
+        val sub: Int?,
         val value: Int,
-    )
+    ) {
+        val payload: ByteArray
+            get() = if (sub == null) byteArrayOf(value.toByte()) else byteArrayOf(sub.toByte(), value.toByte())
+    }
 
     data class DfmVehicleConfig(
         // --- 0x40 block ---
@@ -223,7 +232,7 @@ object TopwayCarState {
         val exteriorLights: ExteriorLightsState? = null,
         val skylightOpen: Boolean? = null,
         val doorLocks: DoorLocksState? = null,
-        val steeringAngleDeg: Int? = null,
+        val wiperLevel: Int? = null,
         val wheelPulses: WheelPulsesState? = null,
     ) {
         /** Speed in `m/s * 1000` (`speed_e3` in Android Auto `Sensors.SpeedData`). */
@@ -326,7 +335,8 @@ object TopwayCarState {
     var isManualHeadlightOn: Boolean = false
         private set
 
-    private var lastSub02LightsOn: Boolean = false
+    private var lastStalkLightsOn: Boolean = false
+    private var lightsFrameSeen = false
     private var lastLightsOffTimestampMs: Long = 0L
     private var highwayContinuousLightStartMs: Long = 0L
 
@@ -438,57 +448,71 @@ object TopwayCarState {
         }
     }
 
+    /** Sub-ids of command `0x80`, from the table `Dfjy17RZCActivity` fills in `bc(String, int[])`. */
+    private val DFM_WRITES_80 = mapOf(
+        "ceiling_light_delay" to 0x00,
+        "power_saving_time" to 0x01,
+        "speed_lock" to 0x02,
+        "auto_relock" to 0x03,
+        "remote_lock_feedback" to 0x04,
+        "remote_window_close" to 0x05,
+        "external_mirrors_auto_fold" to 0x06,
+    )
+
+    /** Sub-ids of command `0x89`, from the same table. */
+    private val DFM_WRITES_89 = mapOf(
+        "follow_me_home" to 0x01,
+        "driving_latch" to 0x02,
+        "aeb" to 0x03,
+        "fcw" to 0x04,
+        "steep_slope_descent" to 0x05,
+        "blind_spot_monitoring" to 0x06,
+        "rain_auto_close_window" to 0x07,
+        "auto_lock_leaving_car" to 0x08,
+        "tpms_reset" to 0x0C,
+        "quick_climate_0" to 0x10,
+        "quick_climate_1" to 0x11,
+        "quick_climate_2" to 0x12,
+        "quick_climate_3" to 0x13,
+        "quick_climate_4" to 0x14,
+        "quick_climate_5" to 0x15,
+        "quick_climate_6" to 0x16,
+        "meter_brightness" to 0x17,
+        "ambient_light_switch" to 0x18,
+        "ambient_light_color" to 0x19,
+        "ambient_light_brightness" to 0x1A,
+        "electric_tailgate_switch" to 0x1B,
+        "electric_tailgate_auto_lock" to 0x1C,
+        "electric_tailgate_kick" to 0x1D,
+        "electric_tailgate_delay" to 0x1E,
+        "pre_collision_level" to 0x1F,
+        "auto_mirror_folding" to 0x20,
+        "welcome_lights" to 0x22,
+        "lka" to 0x27,
+        "assist_mode" to 0x28,
+        "tsr" to 0x29,
+        "driving_mode_memory" to 0x2A,
+    )
+
     /**
-     * Resolves the verified OEM `(cmd, sub, value)` triplet for a BCM feature key.
+     * The stock app's write for a BCM setting, or null when there is none. The caller must not write then.
+     * The Fengon box ([DfmProtocolVariant.DFFG_97]) takes `0x97` with sub-ids of its own (energy recovery,
+     * HUD, charge level), so nothing of this table may go to it.
      */
     fun resolveDfmWriteCommand(
         featureKey: String,
         value: Int,
         variant: DfmProtocolVariant = dfmProtocolVariant,
-    ): DfmWriteCommand {
-        val dffg = variant == DfmProtocolVariant.DFFG_97
-        return when (featureKey) {
-            "ceiling_light_delay" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x00, value)
-            "power_saving_time" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x01, value)
-            "speed_lock" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x02, value)
-            "auto_relock" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x03, value)
-            "remote_lock_feedback" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x04, value)
-            "remote_window_close" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x05, value)
-            "external_mirrors_auto_fold" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x06, value)
-            "steering_side_view" -> DfmWriteCommand(if (dffg) 0x97 else 0x87, 0xFF, value)
-            "follow_me_home" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x01, value)
-            "driving_latch" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x02, value)
-            "aeb" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x03, value)
-            "fcw" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x04, value)
-            "steep_slope_descent" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x05, value)
-            "blind_spot_monitoring" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x06, value)
-            "rain_auto_close_window" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x07, value)
-            "auto_lock_leaving_car" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x08, value)
-            "tpms_reset" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x0C, value)
-            "quick_climate_0" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x10, value)
-            "quick_climate_1" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x11, value)
-            "quick_climate_2" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x12, value)
-            "quick_climate_3" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x13, value)
-            "quick_climate_4" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x14, value)
-            "quick_climate_5" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x15, value)
-            "quick_climate_6" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x16, value)
-            "meter_brightness" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x17, value)
-            "ambient_light_switch" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x18, value)
-            "ambient_light_color" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x19, value)
-            "ambient_light_brightness" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1A, value)
-            "electric_tailgate_switch" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1B, value)
-            "electric_tailgate_auto_lock" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1C, value)
-            "electric_tailgate_kick" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1D, value)
-            "electric_tailgate_delay" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1E, value)
-            "pre_collision_level" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1F, value)
-            "auto_mirror_folding" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x20, value)
-            "welcome_lights" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x22, value)
-            "lka" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x27, value)
-            "assist_mode" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x28, value)
-            "tsr" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x29, value)
-            "driving_mode_memory" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x2A, value)
-            else -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x00, value)
+        config: DfmVehicleConfig = dfmConfig,
+    ): DfmWriteCommand? {
+        if (variant != DfmProtocolVariant.DFJY17) return null
+        if (featureKey == "steering_side_view") {
+            // One byte for two settings, so the other one goes back as it was read.
+            val blindZone = config.psaBlindZoneDetect ?: return null
+            return DfmWriteCommand(0x87, null, (value and 1 shl 1) or (if (blindZone) 1 else 0))
         }
+        DFM_WRITES_80[featureKey]?.let { return DfmWriteCommand(0x80, it, value) }
+        return DFM_WRITES_89[featureKey]?.let { DfmWriteCommand(0x89, it, value) }
     }
 
     /**
@@ -553,40 +577,39 @@ object TopwayCarState {
     }
 
     /**
-     * Parses `isNight` from a Dongfeng / Forthing T5L Raise CANbox (`0x0501`, `arg1 = 0x7D`) frame,
-     * which reports when the vehicle's automatic ambient light sensor or light stalk turns the
-     * vehicle's lights ON or OFF:
-     * - `sub == 0x02` (`payload[0] == 2`): `payload[1]` bit 7 (`0x80`, position/width lights) or
-     *   bit 6 (`0x40`, low-beam headlights).
-     * - `sub == 0x05` (`payload[0] == 5`): `payload[1]` bit 2 (`0x04`, `rzcdf_light` illumination).
+     * Parses `isNight` from a Dongfeng / Forthing T5L Raise CANbox (`0x0501`, `arg1 = 0x7D`) frame:
+     * - `sub == 0x01`: bit 7 (`0x80`, position lights) or bit 6 (`0x40`, low beam).
+     * - `sub == 0x06`: bit 2 (`0x04`, `rzcdf_light` illumination).
      */
     fun parseDfmCanbusHeadlightNight(arg1: Int, payload: ByteArray?): Boolean? {
         if (arg1 != CAN_CMD_DFM_VEHICLE_INFO || payload == null || payload.size < 2) return null
-        val sub = payload[0].toInt() and 0xFF
         val b1 = payload[1].toInt() and 0xFF
-        return when (sub) {
-            0x02 -> (b1 and 0xC0) != 0
-            0x05 -> (b1 and 0x04) != 0
+        return when (payload[0].toInt() and 0xFF) {
+            DFM_SUB_LIGHTS -> (b1 and 0xC0) != 0
+            DFM_SUB_STATUS -> (b1 and 0x04) != 0
             else -> null
         }
     }
 
     /**
-     * Parses DFM T5L telemetry (`0x7D` sub-frames `0x04`, `0x05`, `0x06`, `0x07`).
+     * Parses DFM T5L telemetry (`0x7D`). `payload[0]` is the sub-frame, and multi-byte values are
+     * little endian. The layout is the one the stock app draws on its vehicle information screen:
+     * `com.tw.car.n.handleMessage`, which fills `Dfjy17RZCMessageActivity` (`rzcdf_*` labels).
      *
-     * Byte layouts verified against `Lcom/tw/service/n;.handleMessage` (`[02b06a..02ba64]`):
-     * - `sub == 0x04`:
-     *   - `speedKmh`: `(((payload[2] & 0xFF) << 8) | (payload[1] & 0xFF)) / 100.0f`
-     *   - `rangeKm`: `(((payload[5] & 0xFF) << 8) | (payload[4] & 0xFF)) / 10`
-     *   - `odometerKm`: `(((payload[8] & 0xFF) << 16) | ((payload[7] & 0xFF) << 8) | (payload[6] & 0xFF)) / 10.0f`
-     * - `sub == 0x05`:
-     *   - `handbrakeEngaged`: `(payload[1] & 0x01) != 0`
-     *   - `reverseGear`: `(payload[1] & 0x02) != 0`
-     *   - `accOn`: `(payload[1] & 0x08) != 0`
-     * - `sub == 0x06`:
-     *   - `rpm`: `((payload[2] & 0xFF) << 8) | (payload[1] & 0xFF)`
-     * - `sub == 0x07`:
-     *   - `exteriorTempC`: `(payload[2] & 0xFF) - 40`
+     * | sub | content |
+     * |-----|---------|
+     * | 00  | VIN, 17 ASCII characters |
+     * | 01  | lights: 7 position, 6 low, 5 high, 4 left, 3 right, 2 front fog, 1 rear fog |
+     * | 02  | wiper level, bits 2..0 |
+     * | 03  | speed u16/100, average speed u16/100 (km/h) |
+     * | 04  | odometer u24 (km), range u16/10, trip A u24/10, trip B u24/10 |
+     * | 06  | 5 driver belt, 4 passenger belt, 3 ACC, 2 light, 1 reverse, 0 handbrake |
+     * | 07  | fuel use u16/10, average u16/10 (L/100 km) |
+     * | 09  | coolant, exterior, oil: u8 - 40 (degrees C) |
+     * | 0A  | rpm u16/4 |
+     * | 0B  | battery u16 (mV) |
+     * | 0C  | wheel pulses: per turn, FL, FR, RL, RR (u16 each) |
+     * | 0D  | skylight bits 7..6 (0 open, 1 closed, 2 half open), door unlocked: 5 FL, 4 FR, 3 RL, 2 RR |
      */
     fun parseDfmTelemetry(
         arg1: Int,
@@ -594,178 +617,92 @@ object TopwayCarState {
         previous: VehicleTelemetryState = VehicleTelemetryState(),
     ): VehicleTelemetryState? {
         if (arg1 != CAN_CMD_DFM_VEHICLE_INFO || payload == null || payload.size < 2) return null
-        val sub = payload[0].toInt() and 0xFF
-        return when (sub) {
+        fun u8(at: Int): Int? = payload.getOrNull(at)?.let { it.toInt() and 0xFF }
+        // All ones is how the box says "no value".
+        fun u16(at: Int): Int? {
+            val high = u8(at + 1) ?: return null
+            return ((high shl 8) or u8(at)!!).takeIf { it != 0xFFFF }
+        }
+        fun u24(at: Int): Int? {
+            val high = u8(at + 2) ?: return null
+            return ((high shl 16) or (u8(at + 1)!! shl 8) or u8(at)!!).takeIf { it != 0xFFFFFF }
+        }
+        fun speed(at: Int): Float? = u16(at)?.let { (it / 100f).coerceIn(0f, 300f) }
+        fun fuel(at: Int): Float? = u16(at)?.takeIf { it <= 1000 }?.let { it / 10f }
+        fun temperature(at: Int): Int? = u8(at)?.takeIf { it in 1..215 }?.let { it - 40 }
+
+        val b1 = u8(1)!!
+        fun bit(index: Int): Boolean = (b1 ushr index) and 1 == 1
+
+        return when (u8(0)) {
             0x00 -> {
                 if (payload.size < 18) return null
-                val vinChars = StringBuilder(17)
-                for (i in 1..17) {
-                    val c = payload[i].toInt() and 0xFF
-                    if (c in 0x20..0x7E) vinChars.append(c.toChar())
-                }
-                val vin = vinChars.toString().trim().takeIf { it.isNotEmpty() } ?: return null
-                previous.copy(vin = vin)
+                val vin = String(payload, 1, 17, Charsets.US_ASCII).filter { it in ' '..'~' }.trim()
+                if (vin.isEmpty()) null else previous.copy(vin = vin)
             }
-            0x01 -> {
-                val b1 = payload[1].toInt() and 0xFF
-                val wiper = if (payload.size >= 3) (payload[2].toInt() and 0xFF) else 0
-                previous.copy(
-                    exteriorLights = ExteriorLightsState(
-                        widthLights = (b1 and 0x80) != 0,
-                        lowBeam = (b1 and 0x40) != 0,
-                        highBeam = (b1 and 0x20) != 0,
-                        leftTurnSignal = (b1 and 0x10) != 0,
-                        rightTurnSignal = (b1 and 0x08) != 0,
-                        frontFog = (b1 and 0x04) != 0,
-                        rearFog = (b1 and 0x02) != 0,
-                        wiperLevel = wiper,
-                    )
-                )
-            }
-            0x02 -> {
-                val b1 = payload[1].toInt() and 0xFF
-                val b2 = if (payload.size >= 3) (payload[2].toInt() and 0xFF) else null
-                val skylight = if (b2 != null) (b2 and 0x03) != 0 else ((b1 and 0x10) != 0)
-                val locks = if (payload.size >= 4) {
-                    val lockByte = payload[3].toInt() and 0xFF
-                    DoorLocksState(
-                        frontLeftLocked = (lockByte and 0x80) != 0,
-                        frontRightLocked = (lockByte and 0x40) != 0,
-                        rearLeftLocked = (lockByte and 0x20) != 0,
-                        rearRightLocked = (lockByte and 0x10) != 0,
-                    )
-                } else {
-                    previous.doorLocks
-                }
-                previous.copy(skylightOpen = skylight, doorLocks = locks)
-            }
-            0x03 -> {
-                if (payload.size < 3) return null
-                val rawInst = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
-                val inst = if (rawInst == 0xFFFF) previous.speedKmh else (rawInst / 100.0f).coerceIn(0f, 300f)
-                val avg = if (payload.size >= 5) {
-                    val rawAvg = ((payload[4].toInt() and 0xFF) shl 8) or (payload[3].toInt() and 0xFF)
-                    if (rawAvg == 0xFFFF) previous.avgSpeedKmh else (rawAvg / 100.0f).coerceIn(0f, 300f)
-                } else {
-                    previous.avgSpeedKmh
-                }
-                previous.copy(speedKmh = inst, avgSpeedKmh = avg)
-            }
-            0x04 -> {
-                if (payload.size < 6) return null
-                val rawSpeed = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
-                val speedKmh = if (rawSpeed == 0xFFFF) previous.speedKmh else (rawSpeed / 100.0f).coerceIn(0f, 300f)
-                val rawRange = ((payload[5].toInt() and 0xFF) shl 8) or (payload[4].toInt() and 0xFF)
-                val rangeKm = if (rawRange == 0xFFFF) previous.rangeKm else (rawRange / 10).coerceIn(0, 2000)
-                val odometerKm = if (payload.size >= 9) {
-                    val rawOdo = ((payload[8].toInt() and 0xFF) shl 16) or
-                        ((payload[7].toInt() and 0xFF) shl 8) or
-                        (payload[6].toInt() and 0xFF)
-                    if (rawOdo == 0xFFFFFF) previous.odometerKm else (rawOdo / 10.0f)
-                } else {
-                    previous.odometerKm
-                }
-                val tripAKm = if (payload.size >= 11) {
-                    val rawTripA = ((payload[10].toInt() and 0xFF) shl 8) or (payload[9].toInt() and 0xFF)
-                    if (rawTripA != 0xFFFF) (rawTripA / 10.0f) else previous.tripAKm
-                } else previous.tripAKm
-                val tripBKm = if (payload.size >= 13) {
-                    val rawTripB = ((payload[12].toInt() and 0xFF) shl 8) or (payload[11].toInt() and 0xFF)
-                    if (rawTripB != 0xFFFF) (rawTripB / 10.0f) else previous.tripBKm
-                } else previous.tripBKm
-                previous.copy(
-                    speedKmh = speedKmh,
-                    rangeKm = rangeKm,
-                    odometerKm = odometerKm,
-                    tripAKm = tripAKm,
-                    tripBKm = tripBKm,
-                )
-            }
-            0x05 -> {
-                val b1 = payload[1].toInt() and 0xFF
-                val handbrake = (b1 and 0x01) != 0
-                val reverse = (b1 and 0x02) != 0
-                val accOn = (b1 and 0x08) != 0
-                val driverSeatBelt = (b1 and 0x10) != 0
-                val passengerSeatBelt = (b1 and 0x20) != 0
-                previous.copy(
-                    handbrakeEngaged = handbrake,
-                    reverseGear = reverse,
-                    accOn = accOn,
-                    driverSeatBeltFastened = driverSeatBelt,
-                    passengerSeatBeltFastened = passengerSeatBelt,
-                )
-            }
-            0x06 -> {
-                if (payload.size < 3) return null
-                if (payload.size in 3..4) {
-                    val rawRpm = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
-                    val rpm = if (rawRpm in 0..10000) rawRpm else previous.rpm
-                    previous.copy(rpm = rpm)
-                } else {
-                    val rawInstant = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
-                    val instantFuel = if (rawInstant in 0..1000) rawInstant / 10.0f else previous.instantFuelL100km
-                    val avgFuel = if (payload.size >= 5) {
-                        val rawAvg = ((payload[4].toInt() and 0xFF) shl 8) or (payload[3].toInt() and 0xFF)
-                        if (rawAvg in 0..1000) rawAvg / 10.0f else previous.avgFuelL100km
-                    } else previous.avgFuelL100km
-                    previous.copy(
-                        instantFuelL100km = instantFuel,
-                        avgFuelL100km = avgFuel,
-                    )
-                }
-            }
-            0x07 -> {
-                if (payload.size < 3) return null
-                val rawB1 = payload[1].toInt() and 0xFF
-                val rawB2 = payload[2].toInt() and 0xFF
-                val coolantTempC = if (rawB1 in 1..215) (rawB1 - 40) else previous.coolantTempC
-                val oilTempC = if (payload.size >= 4 && rawB2 in 1..215) (rawB2 - 40) else previous.oilTempC
-                val extTempC = when {
-                    payload.size >= 4 -> {
-                        val rawB3 = payload[3].toInt() and 0xFF
-                        if (rawB3 in 1..215) (rawB3 - 40) else previous.exteriorTempC
-                    }
-                    else -> {
-                        if (rawB2 in 1..215) (rawB2 - 40) else previous.exteriorTempC
-                    }
-                }
-                previous.copy(
-                    coolantTempC = coolantTempC,
-                    oilTempC = oilTempC,
-                    exteriorTempC = extTempC,
-                )
-            }
-            0x08 -> {
-                if (payload.size < 3) return null
-                val rawRpm = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
-                val rpm = when {
-                    rawRpm in 0..10000 -> rawRpm
-                    rawRpm / 4 in 0..10000 -> rawRpm / 4
-                    else -> previous.rpm
-                }
-                previous.copy(rpm = rpm)
-            }
-            0x09 -> {
-                if (payload.size < 3) return null
-                val rawMv = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
-                val voltage = if (rawMv in 5000..20000) (rawMv / 1000.0f) else previous.batteryVoltage
-                previous.copy(batteryVoltage = voltage)
-            }
-            0x0A, 0x0B -> {
-                if (payload.size < 3) return null
-                val rawAngle = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
-                val signedAngle = if (rawAngle > 32767) rawAngle - 65536 else rawAngle
-                previous.copy(steeringAngleDeg = signedAngle.coerceIn(-720, 720))
-            }
+            DFM_SUB_LIGHTS -> previous.copy(
+                exteriorLights = ExteriorLightsState(
+                    widthLights = bit(7),
+                    lowBeam = bit(6),
+                    highBeam = bit(5),
+                    leftTurnSignal = bit(4),
+                    rightTurnSignal = bit(3),
+                    frontFog = bit(2),
+                    rearFog = bit(1),
+                ),
+            )
+            0x02 -> previous.copy(wiperLevel = b1 and 0x07)
+            0x03 -> previous.copy(
+                speedKmh = speed(1) ?: previous.speedKmh,
+                avgSpeedKmh = speed(3) ?: previous.avgSpeedKmh,
+            )
+            0x04 -> previous.copy(
+                odometerKm = u24(1)?.toFloat() ?: previous.odometerKm,
+                rangeKm = u16(4)?.let { (it / 10).coerceIn(0, 2000) } ?: previous.rangeKm,
+                tripAKm = u24(6)?.let { it / 10f } ?: previous.tripAKm,
+                tripBKm = u24(9)?.let { it / 10f } ?: previous.tripBKm,
+            )
+            DFM_SUB_STATUS -> previous.copy(
+                driverSeatBeltFastened = bit(5),
+                passengerSeatBeltFastened = bit(4),
+                accOn = bit(3),
+                reverseGear = bit(1),
+                handbrakeEngaged = bit(0),
+            )
+            0x07 -> previous.copy(
+                instantFuelL100km = fuel(1) ?: previous.instantFuelL100km,
+                avgFuelL100km = fuel(3) ?: previous.avgFuelL100km,
+            )
+            0x09 -> previous.copy(
+                coolantTempC = temperature(1) ?: previous.coolantTempC,
+                exteriorTempC = temperature(2) ?: previous.exteriorTempC,
+                oilTempC = temperature(3) ?: previous.oilTempC,
+            )
+            0x0A -> previous.copy(rpm = u16(1)?.let { it / 4 }?.takeIf { it <= 10_000 } ?: previous.rpm)
+            0x0B -> previous.copy(
+                batteryVoltage = u16(1)?.takeIf { it in 5_000..20_000 }?.let { it / 1000f } ?: previous.batteryVoltage,
+            )
             0x0C -> {
-                if (payload.size < 9) return null
-                val fl = ((payload[2].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
-                val fr = ((payload[4].toInt() and 0xFF) shl 8) or (payload[3].toInt() and 0xFF)
-                val rl = ((payload[6].toInt() and 0xFF) shl 8) or (payload[5].toInt() and 0xFF)
-                val rr = ((payload[8].toInt() and 0xFF) shl 8) or (payload[7].toInt() and 0xFF)
-                previous.copy(wheelPulses = WheelPulsesState(fl, fr, rl, rr))
+                if (payload.size < 11) return null
+                previous.copy(
+                    wheelPulses = WheelPulsesState(
+                        perTurn = u16(1) ?: 0,
+                        frontLeft = u16(3) ?: 0,
+                        frontRight = u16(5) ?: 0,
+                        rearLeft = u16(7) ?: 0,
+                        rearRight = u16(9) ?: 0,
+                    ),
+                )
             }
+            0x0D -> previous.copy(
+                skylightOpen = (b1 ushr 6) != DFM_SKYLIGHT_CLOSED,
+                doorLocks = DoorLocksState(
+                    frontLeftLocked = !bit(5),
+                    frontRightLocked = !bit(4),
+                    rearLeftLocked = !bit(3),
+                    rearRightLocked = !bit(2),
+                ),
+            )
             else -> null
         }
     }
@@ -899,11 +836,11 @@ object TopwayCarState {
         val b1 = payload[1].toInt() and 0xFF
         val b2 = payload[2].toInt() and 0xFF
         val b3 = payload[3].toInt() and 0xFF
-        val b4 = if (payload.size >= 5) (payload[4].toInt() and 0xFF) else 0
 
         val fanSpeed = b1 and 0x0F
-        val frontDefrostMax = (b0 and 0x02) != 0 || (b4 and 0x08) != 0
-        val rearHeater = (b0 and 0x01) != 0 || (b4 and 0x04) != 0
+        // The stock app reads a fifth byte only on other makes, so here it means nothing known.
+        val frontDefrostMax = (b0 and 0x02) != 0
+        val rearHeater = (b0 and 0x01) != 0
         val powerOn = (b0 and 0x80) != 0 || fanSpeed > 0 || frontDefrostMax || rearHeater
 
         return ClimateState(
@@ -1246,37 +1183,30 @@ object TopwayCarState {
         }
     }
 
-    /**
-     * Sends vehicle configuration settings to the Raise Dongfeng CANbox (`0x0501`).
-     */
-    fun writeDfmSetting(cmd: Int, sub: Int, value: Int) {
-        if (!isSupported) return
-        val instance = twUtil ?: return
-        try {
-            val payload = byteArrayOf(sub.toByte(), value.toByte())
-            if (invokeTwWrite4(instance, WHAT_CANBUS, cmd, payload.size, payload)) {
-                AppLog.i("TopwayCarState: Wrote DFM setting cmd=0x%02X sub=0x%02X val=%d".format(cmd, sub, value))
+    /** Writes a BCM setting. False when this CANbox has no known command for it, or the write failed. */
+    fun writeDfmFeature(featureKey: String, value: Int): Boolean {
+        val instance = twUtil ?: return false
+        val command = resolveDfmWriteCommand(featureKey, value)
+        if (command == null) {
+            AppLog.w("TopwayCarState: No known write for $featureKey on $dfmProtocolVariant, nothing sent")
+            return false
+        }
+        return try {
+            val payload = command.payload
+            invokeTwWrite4(instance, WHAT_CANBUS, command.cmd, payload.size, payload).also { sent ->
+                if (sent) AppLog.i("TopwayCarState: Wrote $featureKey=$value ($command)")
             }
         } catch (e: Exception) {
             lastTwError = e.message ?: e.javaClass.simpleName
             AppLog.w("TopwayCarState: Failed to write DFM setting: ${e.message}")
+            false
         }
-    }
-
-    /**
-     * Writes a BCM setting using the verified OEM command table (`Dfjy17` vs `Dffg` `0x97`).
-     */
-    fun writeDfmFeature(featureKey: String, value: Int) {
-        val resolved = resolveDfmWriteCommand(featureKey, value)
-        writeDfmSetting(resolved.cmd, resolved.sub, resolved.value)
     }
 
     /**
      * Triggers TPMS calibration/reset (`ah(0x89, 0x0C, 0)` in `com.tw.car.p`).
      */
-    fun resetTpms() {
-        writeDfmFeature("tpms_reset", 0)
-    }
+    fun resetTpms(): Boolean = writeDfmFeature("tpms_reset", 0)
 
     /**
      * Synchronizes phone/system clock to the vehicle instrument cluster clock via Topway MCU `0x0107`.
@@ -1376,7 +1306,8 @@ object TopwayCarState {
                 }
                 ACTION_ACC_OFF -> {
                     AppLog.i("TopwayCarState: Received broadcast xy.android.acc.off -> accOn=false")
-                    updateTelemetryAndAcc(telemetryState.copy(accOn = false), forceAccDispatch = false)
+                    // The bus goes quiet now, so the last speed and rpm would otherwise stand.
+                    updateTelemetryAndAcc(telemetryState.copy(accOn = false, speedKmh = 0f, rpm = 0), forceAccDispatch = false)
                 }
             }
         }
@@ -1441,11 +1372,19 @@ object TopwayCarState {
                 }
 
                 val manualChanged = updateDfmLightStalkState(arg1, payload, nowMs)
+                if (arg1 == CAN_CMD_DFM_VEHICLE_INFO && payload?.firstOrNull()?.toInt() == DFM_SUB_LIGHTS) {
+                    lightsFrameSeen = true
+                }
+                // Two frames carry the lights. The status one only counts until the lights one shows up,
+                // or a box that fills just one of them would flip night mode on every round.
                 val parsedNight = parseDfmCanbusHeadlightNight(arg1, payload)
+                    ?.takeIf { !lightsFrameSeen || payload?.firstOrNull()?.toInt() == DFM_SUB_LIGHTS }
                 if (parsedNight != null || manualChanged) {
-                    AppLog.i(
-                        "TopwayCarState: /dev/tw 0x0501 CANbus 0x7D -> isNight=$parsedNight manual=$isManualHeadlightOn"
-                    )
+                    if (parsedNight != headlightNight || manualChanged) {
+                        AppLog.i(
+                            "TopwayCarState: /dev/tw 0x0501 CANbus 0x7D -> isNight=$parsedNight manual=$isManualHeadlightOn"
+                        )
+                    }
                     updateState(
                         newNight = parsedNight,
                         newDayRaw = null,
@@ -1485,7 +1424,7 @@ object TopwayCarState {
 
     /**
      * Tracks the DFM T5L light stalk rotary state (`Auto -> Off -> posición -> bajas`) from
-     * CANbus `0x7D` `sub = 0x02`:
+     * CANbus `0x7D` `sub = 0x01`:
      * - In `Auto`, the BCM turns on `posición` (`0x80`) and `bajas` (`0x40`) simultaneously (`0xC0`).
      * - When rotated manually (`Auto -> Off -> posición -> bajas`), the stalk either passes through
      *   `posición` alone (`widthOn && !lowBeamOn`, `0x80`) before reaching `bajas` (`0xC0`), or
@@ -1495,8 +1434,7 @@ object TopwayCarState {
      */
     private fun updateDfmLightStalkState(arg1: Int, payload: ByteArray?, nowMs: Long): Boolean {
         if (arg1 != CAN_CMD_DFM_VEHICLE_INFO || payload == null || payload.size < 2) return false
-        val sub = payload[0].toInt() and 0xFF
-        if (sub != 0x02) return false
+        if ((payload[0].toInt() and 0xFF) != DFM_SUB_LIGHTS) return false
 
         val b1 = payload[1].toInt() and 0xFF
         val widthOn = (b1 and 0x80) != 0
@@ -1506,17 +1444,17 @@ object TopwayCarState {
             val prevManual = isManualHeadlightOn
             when {
                 !widthOn && !lowBeamOn -> {
-                    if (lastSub02LightsOn) {
+                    if (lastStalkLightsOn) {
                         lastLightsOffTimestampMs = nowMs
                     }
-                    lastSub02LightsOn = false
+                    lastStalkLightsOn = false
                     isManualHeadlightOn = false
                     highwayContinuousLightStartMs = 0L
                 }
                 widthOn && !lowBeamOn -> {
                     // Position lights ("posición") alone are never turned on by AUTO mode.
                     isManualHeadlightOn = true
-                    lastSub02LightsOn = true
+                    lastStalkLightsOn = true
                 }
                 else -> {
                     // Low beam is ON (0xC0 or 0x40).
@@ -1529,7 +1467,7 @@ object TopwayCarState {
                     ) {
                         isManualHeadlightOn = true
                     }
-                    lastSub02LightsOn = true
+                    lastStalkLightsOn = true
                 }
             }
             return isManualHeadlightOn != prevManual
@@ -1678,7 +1616,8 @@ object TopwayCarState {
         synchronized(this) {
             headlightNight = null
             isManualHeadlightOn = false
-            lastSub02LightsOn = false
+            lastStalkLightsOn = false
+            lightsFrameSeen = false
             lastLightsOffTimestampMs = 0L
             highwayContinuousLightStartMs = 0L
             dayRawLevel = -1

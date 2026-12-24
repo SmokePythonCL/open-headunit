@@ -3,6 +3,7 @@ package com.andrerinas.openheadunit.utils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,22 +41,14 @@ class TopwayCarStateExpandedTest {
     }
 
     @Test
-    fun `parseDfmTelemetry parses 0x7D sub 0x0A steering angle and 0x0C wheel pulses`() {
-        // -90 deg in signed 16-bit LE = 0xFFA6 -> [0x0A, 0xA6, 0xFF]
-        val steerPayload = byteArrayOf(0x0A, 0xA6.toByte(), 0xFF.toByte())
-        val steerState = TopwayCarState.parseDfmTelemetry(
-            arg1 = 0x7D,
-            payload = steerPayload,
-            previous = TopwayCarState.VehicleTelemetryState(),
-        )
-        assertEquals(-90, steerState?.steeringAngleDeg)
-
-        val pulsesPayload = byteArrayOf(0x0C, 0x10, 0x00, 0x11, 0x00, 0x12, 0x00, 0x13, 0x00)
+    fun `parseDfmTelemetry parses 0x7D sub 0x0C wheel pulses`() {
+        val pulsesPayload = byteArrayOf(0x0C, 0x30, 0x00, 0x10, 0x00, 0x11, 0x00, 0x12, 0x00, 0x13, 0x00)
         val pulseState = TopwayCarState.parseDfmTelemetry(
             arg1 = 0x7D,
             payload = pulsesPayload,
-            previous = steerState!!,
+            previous = TopwayCarState.VehicleTelemetryState(),
         )
+        assertEquals(48, pulseState?.wheelPulses?.perTurn)
         assertEquals(16, pulseState?.wheelPulses?.frontLeft)
         assertEquals(17, pulseState?.wheelPulses?.frontRight)
         assertEquals(18, pulseState?.wheelPulses?.rearLeft)
@@ -131,10 +124,25 @@ class TopwayCarStateExpandedTest {
             TopwayCarState.DfmWriteCommand(0x89, 0x10, 1),
             TopwayCarState.resolveDfmWriteCommand("quick_climate_0", 1, TopwayCarState.DfmProtocolVariant.DFJY17)
         )
-        assertEquals(
-            TopwayCarState.DfmWriteCommand(0x97, 0x01, 2),
-            TopwayCarState.resolveDfmWriteCommand("follow_me_home", 2, TopwayCarState.DfmProtocolVariant.DFFG_97)
-        )
+    }
+
+    @Test
+    fun `nothing is written without a known command`() {
+        val dfjy = TopwayCarState.DfmProtocolVariant.DFJY17
+        assertNull(TopwayCarState.resolveDfmWriteCommand("no_such_setting", 1, dfjy))
+        // The Fengon box takes 0x97 with other sub-ids: there 0x03 is a charge level, not AEB.
+        assertNull(TopwayCarState.resolveDfmWriteCommand("aeb", 0, TopwayCarState.DfmProtocolVariant.DFFG_97))
+    }
+
+    @Test
+    fun `side view is one byte that keeps the blind zone bit, and waits until it was read`() {
+        val dfjy = TopwayCarState.DfmProtocolVariant.DFJY17
+        fun write(value: Int, blindZone: Boolean?) = TopwayCarState.resolveDfmWriteCommand(
+            "steering_side_view", value, dfjy, TopwayCarState.DfmVehicleConfig(psaBlindZoneDetect = blindZone))
+        assertNull(write(1, null))
+        assertEquals(listOf<Byte>(3), write(1, true)!!.payload.toList())
+        assertEquals(listOf<Byte>(1), write(0, true)!!.payload.toList())
+        assertEquals(listOf<Byte>(2), write(1, false)!!.payload.toList())
     }
 
     @Test

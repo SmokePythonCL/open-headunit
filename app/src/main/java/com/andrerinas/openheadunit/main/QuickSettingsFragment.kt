@@ -268,9 +268,10 @@ class QuickSettingsFragment : DialogFragment() {
                     value = fmhLabels[curFmh],
                     onClick = {
                         val next = (curFmh + 1) % fmhLabels.size
-                        settings.dfmFollowMeHome = next
-                        settings.commit()
-                        com.andrerinas.openheadunit.utils.TopwayCarState.writeDfmFeature("follow_me_home", next)
+                        if (com.andrerinas.openheadunit.utils.TopwayCarState.writeDfmFeature("follow_me_home", next)) {
+                            settings.dfmFollowMeHome = next
+                            settings.commit()
+                        }
                         updateSettingsList()
                     }
                 ))

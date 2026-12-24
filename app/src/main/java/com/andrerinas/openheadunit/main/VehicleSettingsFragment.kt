@@ -169,8 +169,9 @@ class VehicleSettingsFragment : Fragment() {
         setupFeatureSwitch(swSteeringSideView, "steering_side_view") {}
         btnTpmsReset.setOnClickListener {
             if (TopwayCarState.isSupported) {
-                TopwayCarState.resetTpms()
-                ToastUtils.showToast(requireContext(), getString(R.string.vehicle_settings_tpms_reset_sent), Toast.LENGTH_SHORT, force = true)
+                val sent = TopwayCarState.resetTpms()
+                val text = if (sent) R.string.vehicle_settings_tpms_reset_sent else R.string.vehicle_settings_write_refused
+                ToastUtils.showToast(requireContext(), getString(text), Toast.LENGTH_SHORT, force = true)
             } else {
                 ToastUtils.showToast(requireContext(), getString(R.string.vehicle_telemetry_bus_unavailable), Toast.LENGTH_SHORT, force = true)
             }
@@ -210,8 +211,7 @@ class VehicleSettingsFragment : Fragment() {
                 getString(R.string.dfm_follow_me_home_90s),
             )
             showSingleChoice(R.string.dfm_follow_me_home, labels, settings.dfmFollowMeHome) { idx ->
-                settings.dfmFollowMeHome = idx
-                sendBcmFeature("follow_me_home", idx)
+                if (sendBcmFeature("follow_me_home", idx)) settings.dfmFollowMeHome = idx
                 renderControls()
             }
         }
@@ -223,8 +223,7 @@ class VehicleSettingsFragment : Fragment() {
                 getString(R.string.dfm_ceiling_delay_30),
             )
             showSingleChoice(R.string.dfm_ceiling_light_delay, labels, settings.dfmCeilingLightDelay) { idx ->
-                settings.dfmCeilingLightDelay = idx
-                sendBcmFeature("ceiling_light_delay", idx)
+                if (sendBcmFeature("ceiling_light_delay", idx)) settings.dfmCeilingLightDelay = idx
                 renderControls()
             }
         }
@@ -236,8 +235,7 @@ class VehicleSettingsFragment : Fragment() {
                 getString(R.string.dfm_power_save_30),
             )
             showSingleChoice(R.string.dfm_power_saving_time, labels, settings.dfmPowerSavingTime) { idx ->
-                settings.dfmPowerSavingTime = idx
-                sendBcmFeature("power_saving_time", idx)
+                if (sendBcmFeature("power_saving_time", idx)) settings.dfmPowerSavingTime = idx
                 renderControls()
             }
         }
@@ -248,8 +246,7 @@ class VehicleSettingsFragment : Fragment() {
                 getString(R.string.dfm_remote_feedback_both),
             )
             showSingleChoice(R.string.dfm_remote_feedback, labels, settings.dfmRemoteLockFeedback) { idx ->
-                settings.dfmRemoteLockFeedback = idx
-                sendBcmFeature("remote_lock_feedback", idx)
+                if (sendBcmFeature("remote_lock_feedback", idx)) settings.dfmRemoteLockFeedback = idx
                 renderControls()
             }
         }
@@ -333,18 +330,22 @@ class VehicleSettingsFragment : Fragment() {
     ) {
         sw.setOnCheckedChangeListener { _, checked ->
             if (bindingSilently) return@setOnCheckedChangeListener
-            persist(checked)
-            sendBcmFeature(featureKey, if (checked) 1 else 0)
+            if (sendBcmFeature(featureKey, if (checked) 1 else 0)) persist(checked) else renderControls()
         }
     }
 
-    private fun sendBcmFeature(featureKey: String, value: Int) {
+    /** False when nothing was sent, and the user has been told so. */
+    private fun sendBcmFeature(featureKey: String, value: Int): Boolean {
         if (!TopwayCarState.isSupported) {
             ToastUtils.showToast(requireContext(), getString(R.string.vehicle_telemetry_bus_unavailable), Toast.LENGTH_SHORT, force = true)
-            return
+            return false
         }
-        TopwayCarState.writeDfmFeature(featureKey, value)
+        if (!TopwayCarState.writeDfmFeature(featureKey, value)) {
+            ToastUtils.showToast(requireContext(), getString(R.string.vehicle_settings_write_refused), Toast.LENGTH_SHORT, force = true)
+            return false
+        }
         TopwayCarState.queryDfmConfig()
+        return true
     }
 
     private fun showVisibleFeaturesDialog() {

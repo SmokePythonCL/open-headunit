@@ -58,42 +58,45 @@ class TopwayCarStateTest {
     }
 
     @Test
-    fun `parseDfmCanbusHeadlightNight decodes Raise Dongfeng 0x7D sub 2 and sub 5 frames`() {
-        // sub=2: bit 7 (0x80) = width lights, bit 6 (0x40) = low-beam headlights
+    fun `parseDfmCanbusHeadlightNight decodes Raise Dongfeng 0x7D sub 1 and sub 6 frames`() {
+        // sub=1: bit 7 (0x80) = width lights, bit 6 (0x40) = low-beam headlights
         assertFalse(
             TopwayCarState.parseDfmCanbusHeadlightNight(
                 TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-                byteArrayOf(0x02, 0x00),
+                byteArrayOf(0x01, 0x00),
             )!!,
         )
         assertTrue(
             TopwayCarState.parseDfmCanbusHeadlightNight(
                 TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-                byteArrayOf(0x02, 0x40),
+                byteArrayOf(0x01, 0x40),
             )!!,
         )
         assertTrue(
             TopwayCarState.parseDfmCanbusHeadlightNight(
                 TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-                byteArrayOf(0x02, 0x80.toByte()),
+                byteArrayOf(0x01, 0x80.toByte()),
             )!!,
         )
 
-        // sub=5: bit 2 (0x04) = rzcdf_light vehicle illumination
+        // sub=6: bit 2 (0x04) = rzcdf_light vehicle illumination
         assertFalse(
             TopwayCarState.parseDfmCanbusHeadlightNight(
                 TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-                byteArrayOf(0x05, 0x08), // ACC on (bit 3), light off (bit 2 = 0)
+                byteArrayOf(0x06, 0x08), // ACC on (bit 3), light off (bit 2 = 0)
             )!!,
         )
         assertTrue(
             TopwayCarState.parseDfmCanbusHeadlightNight(
                 TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-                byteArrayOf(0x05, 0x0C), // ACC on (bit 3) + light on (bit 2 = 1)
+                byteArrayOf(0x06, 0x0C), // ACC on (bit 3) + light on (bit 2 = 1)
             )!!,
         )
 
-        // Other sub-frames (e.g. sub=4 speed) do not affect headlight state
+        // Other sub-frames (the wipers are sub=2) do not affect headlight state
+        assertNull(
+            TopwayCarState.parseDfmCanbusHeadlightNight(TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO, byteArrayOf(0x02, 0x00)),
+        )
         assertNull(
             TopwayCarState.parseDfmCanbusHeadlightNight(
                 TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
@@ -102,46 +105,95 @@ class TopwayCarStateTest {
         )
     }
 
+    private fun telemetry(vararg bytes: Int, previous: TopwayCarState.VehicleTelemetryState = TopwayCarState.VehicleTelemetryState()) =
+        TopwayCarState.parseDfmTelemetry(
+            TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO, ByteArray(bytes.size) { bytes[it].toByte() }, previous)
+
     @Test
-    fun `parseDfmTelemetry decodes speed kmh to m_s_e3, range, handbrake, reverse, ACC, RPM, and outside temp`() {
-        var state = TopwayCarState.VehicleTelemetryState()
-
-        // sub=4: speed = 72.00 km/h (7200 = 0x1C20 -> b1=0x20, b2=0x1C) -> 20.0 m/s -> 20000 e3
-        // range = 425.0 km (4250 = 0x109A -> b4=0x9A, b5=0x10)
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x04, 0x20, 0x1C, 0x00, 0x9A.toByte(), 0x10),
-            previous = state,
-        )!!
+    fun `sub 03 carries the speeds`() {
+        val state = telemetry(0x03, 0x20, 0x1C, 0x94, 0x11)!! // 72.00 and 45.00 km/h
         assertEquals(72.0f, state.speedKmh!!, 0.01f)
+        assertEquals(45.0f, state.avgSpeedKmh!!, 0.01f)
         assertEquals(20_000, state.speedMetersPerSecE3)
+    }
+
+    @Test
+    fun `sub 04 carries odometer, range and trips, and never touches the speed`() {
+        val moving = TopwayCarState.VehicleTelemetryState(speedKmh = 72f)
+        // 45 678 km, 425.0 km, 312.5 km, 70 000.0 km (needs the third byte)
+        val state = telemetry(
+            0x04, 0x6E, 0xB2, 0x00, 0x9A, 0x10, 0x35, 0x0C, 0x00, 0x60, 0xAE, 0x0A, previous = moving)!!
+        assertEquals(45_678f, state.odometerKm!!, 0.1f)
         assertEquals(425, state.rangeKm)
+        assertEquals(312.5f, state.tripAKm!!, 0.01f)
+        assertEquals(70_000f, state.tripBKm!!, 0.1f)
+        assertEquals(72f, state.speedKmh!!, 0f)
+    }
 
-        // sub=5: bit0=1 (handbrake), bit1=1 (reverse), bit3=1 (ACC ON) -> 0x0B
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x05, 0x0B),
-            previous = state,
-        )!!
-        assertEquals(true, state.handbrakeEngaged)
-        assertEquals(true, state.reverseGear)
+    @Test
+    fun `sub 06 carries belts, ACC, reverse and handbrake`() {
+        val state = telemetry(0x06, 0b0010_1011)!!
+        assertEquals(true, state.driverSeatBeltFastened)
+        assertEquals(false, state.passengerSeatBeltFastened)
         assertEquals(true, state.accOn)
+        assertEquals(true, state.reverseGear)
+        assertEquals(true, state.handbrakeEngaged)
+        assertNull(state.rpm)
+    }
 
-        // sub=6: RPM = 2500 (0x09C4 -> b1=0xC4, b2=0x09)
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x06, 0xC4.toByte(), 0x09),
-            previous = state,
-        )!!
-        assertEquals(2500, state.rpm)
+    @Test
+    fun `sub 07 carries fuel use`() {
+        val state = telemetry(0x07, 80, 0, 75, 0)!!
+        assertEquals(8.0f, state.instantFuelL100km!!, 0.01f)
+        assertEquals(7.5f, state.avgFuelL100km!!, 0.01f)
+        assertEquals(12.5f, state.instantKmPerLiter!!, 0.01f)
+        assertEquals(13.33f, state.avgKmPerLiter!!, 0.05f)
+    }
 
-        // sub=7: outside temp = 62 - 40 = 22°C
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x07, 0x00, 62),
-            previous = state,
-        )!!
+    @Test
+    fun `sub 09 carries coolant, exterior and oil, in that order`() {
+        val state = telemetry(0x09, 130, 62, 135)!!
+        assertEquals(90, state.coolantTempC)
         assertEquals(22, state.exteriorTempC)
+        assertEquals(95, state.oilTempC)
+    }
+
+    @Test
+    fun `sub 0A is rpm in quarters and sub 0B the battery in millivolts`() {
+        assertEquals(2_500, telemetry(0x0A, 0x10, 0x27)!!.rpm)
+        val state = telemetry(0x0B, 0x38, 0x31)!!
+        assertEquals(12.6f, state.batteryVoltage!!, 0.01f)
+        assertEquals(12.6f, telemetry(0x0B, 0, 0, previous = state)!!.batteryVoltage!!, 0.01f)
+    }
+
+    @Test
+    fun `sub 0D is the skylight and the unlocked doors, sub 05 is nothing`() {
+        val state = telemetry(0x0D, 0b0110_0000)!!
+        assertEquals(false, state.skylightOpen)
+        assertEquals(false, state.doorLocks!!.frontLeftLocked)
+        assertEquals(true, state.doorLocks!!.frontRightLocked)
+        assertNull(telemetry(0x05, 0xFF))
+    }
+
+    @Test
+    fun `all ones keeps the last value`() {
+        val state = TopwayCarState.VehicleTelemetryState(speedKmh = 50f, odometerKm = 10f)
+        assertEquals(state, telemetry(0x03, 0xFF, 0xFF, previous = state))
+        assertEquals(10f, telemetry(0x04, 0xFF, 0xFF, 0xFF, previous = state)!!.odometerKm!!, 0f)
+    }
+
+    @Test
+    fun `the status frame gives the lights only until the lights frame shows up`() {
+        fun frame(vararg bytes: Int) = TopwayCarState.handleTwMessage(
+            TopwayCarState.WHAT_CANBUS, TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO, 0,
+            ByteArray(bytes.size) { bytes[it].toByte() }, nowMs = 1_000L)
+        TopwayCarState.resetForTests()
+        frame(0x06, 0x0C)
+        assertEquals(true, TopwayCarState.headlightNight)
+        frame(0x01, 0xC0)
+        frame(0x06, 0x08)
+        assertEquals(true, TopwayCarState.headlightNight)
+        TopwayCarState.resetForTests()
     }
 
     @Test
@@ -228,7 +280,7 @@ class TopwayCarStateTest {
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x02, 0x00),
+            obj = byteArrayOf(0x01, 0x00),
             nowMs = 1_000L,
         )
         assertFalse(TopwayCarState.headlightNight!!)
@@ -238,7 +290,7 @@ class TopwayCarStateTest {
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x02, 0xC0.toByte()),
+            obj = byteArrayOf(0x01, 0xC0.toByte()),
             nowMs = 10_000L,
         )
         assertTrue(TopwayCarState.headlightNight!!)
@@ -251,7 +303,7 @@ class TopwayCarStateTest {
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x02, 0x00),
+            obj = byteArrayOf(0x01, 0x00),
             nowMs = 40_000L,
         )
         assertFalse(TopwayCarState.headlightNight!!)
@@ -262,7 +314,7 @@ class TopwayCarStateTest {
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x02, 0x80.toByte()),
+            obj = byteArrayOf(0x01, 0x80.toByte()),
             nowMs = 60_000L,
         )
         assertTrue(TopwayCarState.headlightNight!!)
@@ -272,7 +324,7 @@ class TopwayCarStateTest {
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x02, 0xC0.toByte()),
+            obj = byteArrayOf(0x01, 0xC0.toByte()),
             nowMs = 60_250L,
         )
         assertTrue(TopwayCarState.headlightNight!!)
@@ -292,7 +344,7 @@ class TopwayCarStateTest {
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x02, 0xC0.toByte()),
+            obj = byteArrayOf(0x01, 0xC0.toByte()),
             nowMs = 1_000L,
         )
         assertTrue(TopwayCarState.headlightNight!!)
@@ -303,7 +355,7 @@ class TopwayCarStateTest {
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x04, 0x28, 0x23, 0x00, 0x00, 0x00),
+            obj = byteArrayOf(0x03, 0x28, 0x23, 0x00, 0x00),
             nowMs = 2_000L,
         )
         assertTrue(TopwayCarState.resolveEffectiveCarSignalNight(isAstronomicalNight = false)!!)
@@ -313,101 +365,12 @@ class TopwayCarStateTest {
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x04, 0x28, 0x23, 0x00, 0x00, 0x00),
+            obj = byteArrayOf(0x03, 0x28, 0x23, 0x00, 0x00),
             nowMs = 183_000L,
         )
         assertTrue(TopwayCarState.isManualHeadlightOn)
         assertFalse(TopwayCarState.resolveEffectiveCarSignalNight(isAstronomicalNight = false)!!)
         assertTrue(TopwayCarState.resolveEffectiveCarSignalNight(isAstronomicalNight = true)!!)
-    }
-
-    @Test
-    fun `parseDfmTelemetry decodes battery voltage in sub 0x09`() {
-        var state = TopwayCarState.VehicleTelemetryState()
-        // 12.6V = 12600 mV = 0x3138 (b1=0x38, b2=0x31)
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x09, 0x38, 0x31),
-            previous = state,
-        )!!
-        assertEquals(12.6f, state.batteryVoltage!!, 0.01f)
-
-        // Invalid voltage out of 5000..20000 range is ignored
-        val stateInvalid = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x09, 0x00, 0x00),
-            previous = state,
-        )!!
-        assertEquals(12.6f, stateInvalid.batteryVoltage!!, 0.01f)
-    }
-
-    @Test
-    fun `parseDfmTelemetry decodes coolant oil and outside temp in sub 0x07`() {
-        var state = TopwayCarState.VehicleTelemetryState()
-        // b1: coolant raw 130 -> 130 - 40 = 90°C
-        // b2: oil raw 135 -> 135 - 40 = 95°C
-        // b3: exterior raw 62 -> 62 - 40 = 22°C
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x07, 130.toByte(), 135.toByte(), 62),
-            previous = state,
-        )!!
-        assertEquals(90, state.coolantTempC)
-        assertEquals(95, state.oilTempC)
-        assertEquals(22, state.exteriorTempC)
-    }
-
-    @Test
-    fun `parseDfmTelemetry decodes driver and passenger seatbelts in sub 0x05`() {
-        var state = TopwayCarState.VehicleTelemetryState()
-        // b1: bit 4 (0x10) = driver seatbelt fastened, bit 5 (0x20) = passenger seatbelt fastened
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x05, 0x30),
-            previous = state,
-        )!!
-        assertEquals(true, state.driverSeatBeltFastened)
-        assertEquals(true, state.passengerSeatBeltFastened)
-
-        // Unfastened
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x05, 0x00),
-            previous = state,
-        )!!
-        assertEquals(false, state.driverSeatBeltFastened)
-        assertEquals(false, state.passengerSeatBeltFastened)
-    }
-
-    @Test
-    fun `parseDfmTelemetry decodes fuel economy and computes kmPerLiter in sub 0x06`() {
-        var state = TopwayCarState.VehicleTelemetryState()
-        // Instant fuel = 8.0 L/100km (raw 80 = 0x0050 -> b1=0x50, b2=0x00)
-        // Avg fuel = 7.5 L/100km (raw 75 = 0x004B -> b3=0x4B, b4=0x00)
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x06, 0x50, 0x00, 0x4B, 0x00),
-            previous = state,
-        )!!
-        assertEquals(8.0f, state.instantFuelL100km!!, 0.01f)
-        assertEquals(7.5f, state.avgFuelL100km!!, 0.01f)
-        // 100 / 8.0 = 12.5 km/L
-        assertEquals(12.5f, state.instantKmPerLiter!!, 0.01f)
-        // 100 / 7.5 = 13.33 km/L
-        assertEquals(13.33f, state.avgKmPerLiter!!, 0.05f)
-    }
-
-    @Test
-    fun `parseDfmTelemetry decodes trip A and trip B in sub 0x04`() {
-        var state = TopwayCarState.VehicleTelemetryState()
-        // speed=0, range=0, odo=0, tripA = 25.5 km (255 = 0x00FF -> b9=0xFF, b10=0x00), tripB = 150.0 km (1500 = 0x05DC -> b11=0xDC, b12=0x05)
-        state = TopwayCarState.parseDfmTelemetry(
-            arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
-            payload = byteArrayOf(0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF.toByte(), 0x00, 0xDC.toByte(), 0x05),
-            previous = state,
-        )!!
-        assertEquals(25.5f, state.tripAKm!!, 0.01f)
-        assertEquals(150.0f, state.tripBKm!!, 0.01f)
     }
 
     @Test

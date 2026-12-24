@@ -155,7 +155,7 @@ class VehicleTelemetryFragment : Fragment() {
             appendLine("Speed: ${t.speedKmh?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "--"}  |  Avg: ${t.avgSpeedKmh?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "--"}")
             appendLine("RPM: ${t.rpm ?: "--"}  |  Battery: $voltStr")
             appendLine("Coolant: ${t.coolantTempC?.let { "$it °C" } ?: "--"}  |  Oil: ${t.oilTempC?.let { "$it °C" } ?: "--"}  |  Ext: ${t.exteriorTempC?.let { "$it °C" } ?: "--"}")
-            append("Steering angle: ${t.steeringAngleDeg?.let { "$it°" } ?: "--"}")
+            append("Wipers: ${t.wiperLevel ?: "--"}")
         }
 
         val savedTrips = TripLogger.loadTrips(requireContext()).size
@@ -177,7 +177,7 @@ class VehicleTelemetryFragment : Fragment() {
             appendLine("Handbrake: ${yn(t.handbrakeEngaged)}  |  Reverse: ${yn(t.reverseGear)}  |  ACC: ${yn(t.accOn)}  |  Skylight: ${yn(t.skylightOpen)}")
             appendLine("Seatbelts: Driver=${yn(t.driverSeatBeltFastened)}  Passenger=${yn(t.passengerSeatBeltFastened)}")
             if (lights != null) {
-                appendLine("Lights: Pos=${yn(lights.widthLights)} Low=${yn(lights.lowBeam)} High=${yn(lights.highBeam)} FogF=${yn(lights.frontFog)} FogR=${yn(lights.rearFog)} Wiper=${lights.wiperLevel}")
+                appendLine("Lights: Pos=${yn(lights.widthLights)} Low=${yn(lights.lowBeam)} High=${yn(lights.highBeam)} FogF=${yn(lights.frontFog)} FogR=${yn(lights.rearFog)}")
             }
             if (pulses != null) {
                 append("ABS wheel pulses: FL=${pulses.frontLeft} FR=${pulses.frontRight} RL=${pulses.rearLeft} RR=${pulses.rearRight}")
