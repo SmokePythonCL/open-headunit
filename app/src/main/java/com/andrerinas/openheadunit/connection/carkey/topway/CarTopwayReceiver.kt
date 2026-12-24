@@ -11,6 +11,7 @@ import com.andrerinas.openheadunit.carplay.CarPlayService
 import com.andrerinas.openheadunit.connection.carkey.CarKeyReceiver
 import com.andrerinas.openheadunit.input.TopwayKey
 import com.andrerinas.openheadunit.input.TopwayPressTracker
+import com.andrerinas.openheadunit.phonecall.topway.TopwayCallKeys
 import com.andrerinas.openheadunit.utils.AppLog
 import java.io.File
 
@@ -28,6 +29,7 @@ class CarTopwayReceiver : CarKeyReceiver {
     private var lastCode = TopwayKey.NO_KEY
     private var lastAtMs = 0L
     private val holds = TopwayPressTracker()
+    private var callKeys: TopwayCallKeys? = null
 
     override val isSupported: Boolean by lazy {
         try {
@@ -62,6 +64,7 @@ class CarTopwayReceiver : CarKeyReceiver {
             clazz.getMethod("addHandler", String::class.java, Handler::class.java).invoke(instance, HANDLER_TAG, keys)
             twUtil = instance
             handler = keys
+            callKeys = TopwayCallKeys(app, keys).also { it.start() }
             AppLog.i("CarTopwayReceiver: Listening for Topway keys on $DEVICE")
         } catch (e: Throwable) {
             AppLog.e("CarTopwayReceiver: TWUtil key listener failed", e)
@@ -73,6 +76,8 @@ class CarTopwayReceiver : CarKeyReceiver {
     override fun unregister() {
         val instance = twUtil ?: return
         twUtil = null
+        callKeys?.stop()
+        callKeys = null
         handler?.removeCallbacksAndMessages(null)
         handler = null
         holds.reset()
@@ -108,7 +113,8 @@ class CarTopwayReceiver : CarKeyReceiver {
         lastAtMs = TopwayKey.windowStartMs(lastCode, lastAtMs, code, now)
         lastCode = code
         if (repeat) return
-        click(context, code, "what=0x%04X arg1=%d".format(msg.what, msg.arg1))
+        click(context, code, "what=0x%04X arg1=%d".format(msg.what, msg.arg1),
+            synthetic = msg.what == TopwayKey.WHAT_SYNTH_KEY_EVENT)
     }
 
     private fun scheduleHoldCheck(context: Context) {
@@ -141,7 +147,7 @@ class CarTopwayReceiver : CarKeyReceiver {
         }
     }
 
-    private fun click(context: Context, code: Int, detail: String) {
+    private fun click(context: Context, code: Int, detail: String, synthetic: Boolean = false) {
         val virtual = TopwayKey.toKeyCode(code)
         val send = TopwayKey.sendCode(code, App.provide(context).settings.keyBindings)
         val name = TopwayKey.nameOf(code) ?: "unnamed"
@@ -154,6 +160,7 @@ class CarTopwayReceiver : CarKeyReceiver {
             CarPlayService.sendSteeringWheelKey(carPlayKey)
             return
         }
+        if (callKeys?.onPress(code, synthetic, ROUTE) == true) return
         // No press identity: the firmware may also inject this key as a key event, and the copy must merge.
         handleClick(context, virtual, send, ROUTE)
     }
