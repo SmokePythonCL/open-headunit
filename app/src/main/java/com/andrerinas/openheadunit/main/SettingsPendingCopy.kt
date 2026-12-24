@@ -111,6 +111,7 @@ class SettingsPendingCopy {
     var galaSpeedVolume: Int? = null
     var enableCarPlay: Boolean? = null
     var carPlayWirelessEnabled: Boolean? = null
+    var enableDfmVehicleSettings: Boolean? = null
 
     fun loadFrom(settings: Settings) {
         useGps = settings.useGpsForNavigation
@@ -209,6 +210,7 @@ class SettingsPendingCopy {
         galaSpeedVolume = settings.galaSpeedVolume
         enableCarPlay = settings.enableCarPlay
         carPlayWirelessEnabled = settings.carPlayWirelessEnabled
+        enableDfmVehicleSettings = settings.enableDfmVehicleSettings
     }
 
     fun differsFrom(settings: Settings): Boolean =
@@ -307,5 +309,6 @@ class SettingsPendingCopy {
         sendVehicleTelemetry != settings.sendVehicleTelemetry ||
         galaSpeedVolume != settings.galaSpeedVolume ||
         enableCarPlay != settings.enableCarPlay ||
-        carPlayWirelessEnabled != settings.carPlayWirelessEnabled
+        carPlayWirelessEnabled != settings.carPlayWirelessEnabled ||
+        enableDfmVehicleSettings != settings.enableDfmVehicleSettings
 }

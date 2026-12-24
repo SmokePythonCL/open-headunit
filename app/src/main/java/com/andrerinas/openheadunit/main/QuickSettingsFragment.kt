@@ -229,29 +229,53 @@ class QuickSettingsFragment : DialogFragment() {
                 onClick = { updateSettingsList() }
             ))
 
-            items.add(SettingItem.SettingEntry(
-                stableId = "quickClimateTrigger",
-                nameResId = R.string.vehicle_settings_quick_climate_header,
-                value = getString(R.string.vehicle_settings_quick_climate_trigger),
-                onClick = {
-                    val modes = arrayOf(
-                        getString(R.string.vehicle_climate_rapid_cooling),
-                        getString(R.string.vehicle_climate_one_button_warm),
-                        getString(R.string.vehicle_climate_haze_pattern),
-                        getString(R.string.vehicle_climate_parking_mode),
-                        getString(R.string.vehicle_climate_care_baby),
-                        getString(R.string.vehicle_climate_smoking_mode),
-                        getString(R.string.vehicle_climate_rain_snow),
-                    )
-                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-                        .setTitle(R.string.vehicle_settings_quick_climate_header)
-                        .setItems(modes) { _, which ->
-                            com.andrerinas.openheadunit.utils.TopwayCarState.writeDfmSetting(0x8A, 1, which + 1)
-                        }
-                        .setNegativeButton(R.string.cancel, null)
-                        .show()
-                }
-            ))
+            if (settings.enableDfmVehicleSettings && settings.dfmVisQuickClimate) {
+                items.add(SettingItem.SettingEntry(
+                    stableId = "quickClimateTrigger",
+                    nameResId = R.string.vehicle_settings_quick_climate_header,
+                    value = getString(R.string.vehicle_settings_quick_climate_trigger),
+                    onClick = {
+                        val modes = arrayOf(
+                            getString(R.string.vehicle_climate_rapid_cooling),
+                            getString(R.string.vehicle_climate_one_button_warm),
+                            getString(R.string.vehicle_climate_haze_pattern),
+                            getString(R.string.vehicle_climate_parking_mode),
+                            getString(R.string.vehicle_climate_care_baby),
+                            getString(R.string.vehicle_climate_smoking_mode),
+                            getString(R.string.vehicle_climate_rain_snow),
+                        )
+                        MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                            .setTitle(R.string.vehicle_settings_quick_climate_header)
+                            .setItems(modes) { _, which ->
+                                com.andrerinas.openheadunit.utils.TopwayCarState.writeDfmFeature("quick_climate_$which", 1)
+                            }
+                            .setNegativeButton(R.string.cancel, null)
+                            .show()
+                    }
+                ))
+            }
+
+            if (settings.enableDfmVehicleSettings && settings.dfmVisFollowMeHome) {
+                val fmhLabels = arrayOf(
+                    getString(R.string.dfm_follow_me_home_off),
+                    getString(R.string.dfm_follow_me_home_30s),
+                    getString(R.string.dfm_follow_me_home_60s),
+                    getString(R.string.dfm_follow_me_home_90s),
+                )
+                val curFmh = settings.dfmFollowMeHome.coerceIn(0, fmhLabels.lastIndex)
+                items.add(SettingItem.SettingEntry(
+                    stableId = "quickFollowMeHome",
+                    nameResId = R.string.dfm_follow_me_home,
+                    value = fmhLabels[curFmh],
+                    onClick = {
+                        val next = (curFmh + 1) % fmhLabels.size
+                        settings.dfmFollowMeHome = next
+                        settings.commit()
+                        com.andrerinas.openheadunit.utils.TopwayCarState.writeDfmFeature("follow_me_home", next)
+                        updateSettingsList()
+                    }
+                ))
+            }
         }
 
         // --- System & Safety ---

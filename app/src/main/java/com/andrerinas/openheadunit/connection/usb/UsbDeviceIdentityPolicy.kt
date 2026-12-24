@@ -90,6 +90,10 @@ object UsbDeviceIdentityPolicy {
         0x11, // billboard, the alt-mode announcer inside every USB-C dock
     )
 
+    fun isAppleCarPlayVendor(vendorId: Int): Boolean = vendorId == APPLE_VID
+
+    fun isAppleCarPlayDevice(device: Device): Boolean = device.vendorId == APPLE_VID
+
     fun evaluate(device: Device): Verdict {
         // Apple does not support Android Auto.
         if (device.vendorId == APPLE_VID) return Verdict(false, "Apple VID")

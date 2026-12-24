@@ -68,6 +68,19 @@ class VehicleTelemetryFragment : Fragment() {
         txtDiagnostics = view.findViewById(R.id.txt_diagnostics_data)
         btnToggleSniffer = view.findViewById(R.id.btn_toggle_sniffer)
 
+        view.findViewById<MaterialButton>(R.id.btn_capture_telemetry).setOnClickListener {
+            if (TopwayCarState.isSupported) {
+                TopwayCarState.retryStart(requireContext())
+                TopwayCarState.queryCurrentState()
+                TopwayCarState.queryDfmConfig()
+                renderAll()
+                ToastUtils.showToast(requireContext(), getString(R.string.vehicle_settings_sync_requested), Toast.LENGTH_SHORT, force = true)
+            } else {
+                renderAll()
+                ToastUtils.showToast(requireContext(), getString(R.string.vehicle_telemetry_bus_unavailable), Toast.LENGTH_SHORT, force = true)
+            }
+        }
+
         view.findViewById<MaterialButton>(R.id.btn_export_trips).setOnClickListener {
             val ctx = requireContext()
             val trips = TripLogger.loadTrips(ctx)
@@ -127,11 +140,12 @@ class VehicleTelemetryFragment : Fragment() {
         val t = TopwayCarState.telemetryState
         val d = TopwayCarState.doorState
 
-        txtStatus.text = if (TopwayCarState.isSupported) {
+        val busLine = if (TopwayCarState.isSupported) {
             getString(R.string.vehicle_telemetry_bus_connected)
         } else {
             getString(R.string.vehicle_telemetry_bus_unavailable)
         }
+        txtStatus.text = "$busLine\n${TopwayCarState.diagnosticSummary()}"
 
         val voltStr = t.batteryVoltage?.let {
             val warn = if (it < 12.1f) " (LOW)" else ""

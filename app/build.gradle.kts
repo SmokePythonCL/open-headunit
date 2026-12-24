@@ -277,6 +277,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.16")
 
     implementation(project(":contract"))
+    implementation(project(":carplay"))
 
     // Multidex
     implementation("androidx.multidex:multidex:2.0.1")

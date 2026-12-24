@@ -61,6 +61,7 @@ object SettingsBackupManager {
         "gala-speed-volume" to ValueType.INT,
         "enable-carplay" to ValueType.BOOLEAN,
         "carplay-wireless-enabled" to ValueType.BOOLEAN,
+        "enable-dfm-vehicle-settings" to ValueType.BOOLEAN,
         "last-connected-protocol" to ValueType.STRING,
         "settings-rail-collapsed" to ValueType.BOOLEAN,
         "connection-modes" to ValueType.STRING_SET,

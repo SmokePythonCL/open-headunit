@@ -177,6 +177,16 @@ class CarTopwayReceiver : CarKeyReceiver {
         val name = TopwayKey.nameOf(topwayCode) ?: "unnamed"
         AppLog.i("CarKeyReceiver: Topway short press %s 0x%02X -> keycode %d".format(name, topwayCode, keyCode))
         broadcastDebugKey(context, keyCode, topwayCode, name, what, arg1, "short")
+        if (com.andrerinas.openheadunit.carplay.CarPlayService.isActive &&
+            (keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
+                keyCode == KeyEvent.KEYCODE_CALL ||
+                keyCode == KeyEvent.KEYCODE_ENDCALL ||
+                keyCode == KeyEvent.KEYCODE_VOICE_ASSIST)
+        ) {
+            com.andrerinas.openheadunit.carplay.CarPlayService.sendSteeringWheelKey(keyCode)
+            return
+        }
         handleClick(context, keyCode)
     }
 
@@ -184,6 +194,10 @@ class CarTopwayReceiver : CarKeyReceiver {
         val name = TopwayKey.nameOf(topwayCode) ?: "unnamed"
         AppLog.i("CarKeyReceiver: Topway LONG press %s 0x%02X triggered".format(name, topwayCode))
         broadcastDebugKey(context, TopwayKey.toKeyCode(topwayCode), topwayCode, name, 0, 0, "long")
+        if (com.andrerinas.openheadunit.carplay.CarPlayService.isActive && topwayCode == 0x07) {
+            com.andrerinas.openheadunit.carplay.CarPlayService.sendSteeringWheelKey(KeyEvent.KEYCODE_VOICE_ASSIST)
+            return
+        }
         when (topwayCode) {
             0x07 -> toggleVoiceAssistant(context)
             0x12 -> handleClick(context, KeyEvent.KEYCODE_HOME)

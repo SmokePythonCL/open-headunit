@@ -1952,7 +1952,12 @@
     <string name="gala_speed_volume_low">Bajo</string>
     <string name="gala_speed_volume_med">Medio</string>
     <string name="gala_speed_volume_high">Alto</string>
-    <string name="vehicle_settings_sync_ecu">Sincronizar ECU</string>
+    <string name="vehicle_settings_sync_ecu">Capturar ECU</string>
+    <string name="vehicle_settings_capture_ecu">Capturar configuración actual de la ECU</string>
+    <string name="enable_dfm_vehicle_settings_title">Opciones Follow-Me-Home y BCM</string>
+    <string name="enable_dfm_vehicle_settings_desc">Mostrar Follow-Me-Home, cierres y ajustes BCM del vehículo.</string>
+    <string name="vehicle_settings_toggle_bcm_controls">Mostrar opciones Follow-Me-Home y BCM</string>
+    <string name="vehicle_telemetry_capture_ecu">Consultar / Capturar ECU</string>
     <string name="vehicle_settings_title">Ajustes del Vehículo (ECU / BCM)</string>
     <string name="vehicle_settings_desc">Luces Follow-Me-Home, cierres, mantenimiento y clima rápido (0x8A)</string>
     <string name="vehicle_settings_sync_requested">Consulta enviada al BCM (0x90)</string>

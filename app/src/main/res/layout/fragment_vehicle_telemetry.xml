@@ -39,9 +39,17 @@
                 android:id="@+id/txt_telemetry_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
+                android:layout_marginBottom="8dp"
                 android:textColor="?android:attr/textColorSecondary"
                 android:textSize="13sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_capture_telemetry"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:text="@string/vehicle_telemetry_capture_ecu" />
 
             <!-- Live Powertrain & Battery -->
             <com.google.android.material.card.MaterialCardView

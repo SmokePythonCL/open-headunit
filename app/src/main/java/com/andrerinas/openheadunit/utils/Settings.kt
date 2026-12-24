@@ -2954,6 +2954,42 @@ class Settings(private val context: Context) {
         get() = prefs.getInt("dfm-power-saving-time", 0)
         set(value) = prefs.edit().putInt("dfm-power-saving-time", value).apply()
 
+    var enableDfmVehicleSettings: Boolean
+        get() = prefs.getBoolean("enable-dfm-vehicle-settings", true)
+        set(value) = prefs.edit().putBoolean("enable-dfm-vehicle-settings", value).apply()
+
+    var dfmVisFollowMeHome: Boolean
+        get() = prefs.getBoolean("dfm-vis-follow-me-home", true)
+        set(value) = prefs.edit().putBoolean("dfm-vis-follow-me-home", value).apply()
+
+    var dfmVisCourtesyLights: Boolean
+        get() = prefs.getBoolean("dfm-vis-courtesy-lights", true)
+        set(value) = prefs.edit().putBoolean("dfm-vis-courtesy-lights", value).apply()
+
+    var dfmVisLocksAndWindows: Boolean
+        get() = prefs.getBoolean("dfm-vis-locks-windows", true)
+        set(value) = prefs.edit().putBoolean("dfm-vis-locks-windows", value).apply()
+
+    var dfmVisAdas: Boolean
+        get() = prefs.getBoolean("dfm-vis-adas", true)
+        set(value) = prefs.edit().putBoolean("dfm-vis-adas", value).apply()
+
+    var dfmVisAmbientAndCluster: Boolean
+        get() = prefs.getBoolean("dfm-vis-ambient-cluster", true)
+        set(value) = prefs.edit().putBoolean("dfm-vis-ambient-cluster", value).apply()
+
+    var dfmVisTailgate: Boolean
+        get() = prefs.getBoolean("dfm-vis-tailgate", true)
+        set(value) = prefs.edit().putBoolean("dfm-vis-tailgate", value).apply()
+
+    var dfmVisQuickClimate: Boolean
+        get() = prefs.getBoolean("dfm-vis-quick-climate", true)
+        set(value) = prefs.edit().putBoolean("dfm-vis-quick-climate", value).apply()
+
+    var dfmVisTpms: Boolean
+        get() = prefs.getBoolean("dfm-vis-tpms", true)
+        set(value) = prefs.edit().putBoolean("dfm-vis-tpms", value).apply()
+
     // Carry the Native AA handshake over the ZJ daemon's Unix socket. Off by default: the app also
     // takes this route unasked when the socket accepts a connect.
     var externalBtZjSocketTransport: Boolean
@@ -2997,6 +3033,30 @@ class Settings(private val context: Context) {
     var maintenanceTireLastKm: Float
         get() = prefs.getFloat("maintenance-tire-last-km", -1f)
         set(value) = prefs.edit().putFloat("maintenance-tire-last-km", value).apply()
+
+    var maintenanceGeneralIntervalKm: Int
+        get() = prefs.getInt("maintenance-general-interval-km", 10000)
+        set(value) = prefs.edit().putInt("maintenance-general-interval-km", value).apply()
+
+    var maintenanceGeneralLastKm: Float
+        get() = prefs.getFloat("maintenance-general-last-km", -1f)
+        set(value) = prefs.edit().putFloat("maintenance-general-last-km", value).apply()
+
+    var maintenanceIntervalDays: Int
+        get() = prefs.getInt("maintenance-interval-days", 180)
+        set(value) = prefs.edit().putInt("maintenance-interval-days", value).apply()
+
+    var maintenanceOilLastDateMs: Long
+        get() = prefs.getLong("maintenance-oil-last-date-ms", 0L)
+        set(value) = prefs.edit().putLong("maintenance-oil-last-date-ms", value).apply()
+
+    var maintenanceTireLastDateMs: Long
+        get() = prefs.getLong("maintenance-tire-last-date-ms", 0L)
+        set(value) = prefs.edit().putLong("maintenance-tire-last-date-ms", value).apply()
+
+    var maintenanceGeneralLastDateMs: Long
+        get() = prefs.getLong("maintenance-general-last-date-ms", 0L)
+        set(value) = prefs.edit().putLong("maintenance-general-last-date-ms", value).apply()
 
 }
 

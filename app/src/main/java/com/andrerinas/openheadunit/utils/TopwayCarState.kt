@@ -31,6 +31,19 @@ object TopwayCarState {
     /** `/dev/tw` message: Backlight state (`arg1`: 0=day, 1=night; `arg2`: low byte=day, high byte=night). */
     const val WHAT_BACKLIGHT = 0x0102
 
+    /** `/dev/tw` message: CANbox model/protocol handshake (`0x010A`, e.g. `...-S560` / `...-360` / `...-X5`). */
+    const val WHAT_CANBOX_MODEL = 0x010A
+
+    /** `/dev/tw` message: CANbox query sequence end / commit (`0x010B`). */
+    const val WHAT_CANBOX_END = 0x010B
+
+    /** `/dev/tw` auxiliary IDs opened by OEM `com.tw.car.a.ad()`. */
+    const val WHAT_AUX_201 = 0x0201
+    const val WHAT_AUX_301 = 0x0301
+    const val WHAT_AUX_508 = 0x0508
+    const val WHAT_AUX_20B = 0x020B
+    const val WHAT_AUX_9F1C = 0x9F1C
+
     /** `/dev/tw` message: Headlight ILL+ state (`arg1`: 0=day, 1=night). */
     const val WHAT_HEADLIGHT = 0x0204
 
@@ -116,17 +129,67 @@ object TopwayCarState {
         override fun hashCode(): Int = 31 * rawPayload.contentHashCode() + activeBitCount
     }
 
+    enum class DfmProtocolVariant {
+        /** Standard Dongfeng (`Dfjy17RZCActivity`): writes via `0x80` / `0x87` / `0x89`. */
+        DFJY17,
+        /** Fengon (`Dffg360RZCActivity` / `DffgS560RZCActivity` / `Dffg_X5_RZCActivity`): writes via `0x97`. */
+        DFFG_97,
+    }
+
+    data class DfmWriteCommand(
+        val cmd: Int,
+        val sub: Int,
+        val value: Int,
+    )
+
     data class DfmVehicleConfig(
-        val speedLock: Boolean? = null,
-        val autoRelock: Boolean? = null,
-        val drivingLatch: Boolean? = null,
-        val remoteLockFeedback: Int? = null,
-        val remoteWindowClose: Boolean? = null,
-        val followMeHome: Int? = null,
+        // --- 0x40 block ---
         val ceilingLightDelay: Int? = null,
         val powerSavingTime: Int? = null,
+        val speedLock: Boolean? = null,
+        val autoRelock: Boolean? = null,
+        val remoteLockFeedback: Int? = null,
+        val remoteWindowClose: Boolean? = null,
+        val externalMirrorsAutoFold: Boolean? = null,
+        // --- 0x29 block ---
+        val followMeHome: Int? = null,
+        val drivingLatch: Boolean? = null,
+        val aebEnabled: Boolean? = null,
+        val fcwEnabled: Boolean? = null,
+        val steepSlopeDescent: Boolean? = null,
+        val blindSpotMonitoring: Boolean? = null,
+        val rainAutoCloseWindow: Boolean? = null,
+        val autoLockLeavingCar: Boolean? = null,
+        val pmPurification: Boolean? = null,
+        val voiceControlSunroof: Boolean? = null,
+        val sideViewImageAssist: Int? = null,
+        val meterBrightness: Int? = null,
+        val ambientLightEnabled: Boolean? = null,
+        val ambientLightColor: Int? = null,
+        val ambientLightBrightness: Int? = null,
+        val electricTailgateEnabled: Boolean? = null,
+        val electricTailgateAutoLock: Boolean? = null,
+        val electricTailgateKick: Boolean? = null,
+        val electricTailgateDelay: Int? = null,
+        val preCollisionLevel: Int? = null,
+        val autoMirrorFolding: Boolean? = null,
+        val welcomeLights: Boolean? = null,
+        val lkaEnabled: Boolean? = null,
+        val assistMode: Int? = null,
+        val tsrEnabled: Boolean? = null,
+        val drivingModeMemory: Boolean? = null,
+        // --- 0x27 block ---
+        val steeringSideView: Boolean? = null,
+        val psaBlindZoneDetect: Boolean? = null,
+        // --- Sync & raw capture metadata ---
         val syncedFromEcu: Boolean = false,
         val lastSyncMs: Long = 0L,
+        val raw27Hex: String? = null,
+        val raw29Hex: String? = null,
+        val raw40Hex: String? = null,
+        val last27Ms: Long = 0L,
+        val last29Ms: Long = 0L,
+        val last40Ms: Long = 0L,
     )
 
     data class CanFrameRecord(
@@ -306,11 +369,154 @@ object TopwayCarState {
     private const val MAX_SNIFFER_FRAMES = 200
     private val snifferBuffer = ArrayDeque<CanFrameRecord>(MAX_SNIFFER_FRAMES)
 
+    @Volatile var devTwExists: Boolean = false
+        private set
+
+    @Volatile var twOpenResult: Int? = null
+        private set
+
+    @Volatile var lastTwError: String? = null
+        private set
+
+    @Volatile var totalCanFramesReceived: Int = 0
+        private set
+
+    @Volatile var lastCanFrameMs: Long = 0L
+        private set
+
+    @Volatile var lastCanArg1: Int = -1
+        private set
+
+    @Volatile var lastCanPayloadHex: String? = null
+        private set
+
+    @Volatile var canboxModelString: String? = null
+        private set
+
+    @Volatile var dfmProtocolVariant: DfmProtocolVariant = DfmProtocolVariant.DFJY17
+        private set
+
+    @Volatile var lastCanQueryMs: Long = 0L
+        private set
+
     val isSupported: Boolean by lazy {
+        devTwExists = runCatching { File("/dev/tw").exists() }.getOrDefault(false)
         runCatching {
             Class.forName(TWUTIL_CLASS)
-            File("/dev/tw").exists()
+            true
         }.getOrDefault(false)
+    }
+
+    fun diagnosticSummary(): String {
+        val twState = when {
+            !isSupported -> "TWUtil class not found"
+            twUtil != null -> "TWUtil active"
+            twOpenResult != null -> "TWUtil.open=${twOpenResult}"
+            lastTwError != null -> "Error: $lastTwError"
+            else -> "TWUtil not started"
+        }
+        val frameInfo = if (totalCanFramesReceived > 0 && lastCanArg1 >= 0) {
+            " | CAN frames=$totalCanFramesReceived (last=0x%02X)".format(lastCanArg1)
+        } else {
+            " | CAN frames=0"
+        }
+        val protoInfo = " | Proto=${dfmProtocolVariant.name}" +
+            (canboxModelString?.let { " ($it)" } ?: "")
+        return "$twState (/dev/tw=$devTwExists)$frameInfo$protoInfo"
+    }
+
+    /**
+     * Detects the Dongfeng/Fengon CANbox protocol variant from the `0x010A` model string
+     * (`split("-")[5]` == `"360"`, `"S560"`, or `"X5"` -> `DFFG_97`, else `DFJY17`),
+     * matching `com.tw.car.o.handleMessage`.
+     */
+    fun detectProtocolVariant(modelString: String?): DfmProtocolVariant {
+        val code = modelString?.split("-")?.getOrNull(5)?.trim() ?: return DfmProtocolVariant.DFJY17
+        return when (code) {
+            "360", "S560", "X5" -> DfmProtocolVariant.DFFG_97
+            else -> DfmProtocolVariant.DFJY17
+        }
+    }
+
+    /**
+     * Resolves the verified OEM `(cmd, sub, value)` triplet for a BCM feature key.
+     */
+    fun resolveDfmWriteCommand(
+        featureKey: String,
+        value: Int,
+        variant: DfmProtocolVariant = dfmProtocolVariant,
+    ): DfmWriteCommand {
+        val dffg = variant == DfmProtocolVariant.DFFG_97
+        return when (featureKey) {
+            "ceiling_light_delay" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x00, value)
+            "power_saving_time" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x01, value)
+            "speed_lock" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x02, value)
+            "auto_relock" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x03, value)
+            "remote_lock_feedback" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x04, value)
+            "remote_window_close" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x05, value)
+            "external_mirrors_auto_fold" -> DfmWriteCommand(if (dffg) 0x97 else 0x80, 0x06, value)
+            "steering_side_view" -> DfmWriteCommand(if (dffg) 0x97 else 0x87, 0xFF, value)
+            "follow_me_home" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x01, value)
+            "driving_latch" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x02, value)
+            "aeb" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x03, value)
+            "fcw" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x04, value)
+            "steep_slope_descent" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x05, value)
+            "blind_spot_monitoring" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x06, value)
+            "rain_auto_close_window" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x07, value)
+            "auto_lock_leaving_car" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x08, value)
+            "tpms_reset" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x0C, value)
+            "quick_climate_0" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x10, value)
+            "quick_climate_1" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x11, value)
+            "quick_climate_2" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x12, value)
+            "quick_climate_3" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x13, value)
+            "quick_climate_4" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x14, value)
+            "quick_climate_5" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x15, value)
+            "quick_climate_6" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x16, value)
+            "meter_brightness" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x17, value)
+            "ambient_light_switch" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x18, value)
+            "ambient_light_color" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x19, value)
+            "ambient_light_brightness" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1A, value)
+            "electric_tailgate_switch" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1B, value)
+            "electric_tailgate_auto_lock" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1C, value)
+            "electric_tailgate_kick" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1D, value)
+            "electric_tailgate_delay" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1E, value)
+            "pre_collision_level" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x1F, value)
+            "auto_mirror_folding" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x20, value)
+            "welcome_lights" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x22, value)
+            "lka" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x27, value)
+            "assist_mode" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x28, value)
+            "tsr" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x29, value)
+            "driving_mode_memory" -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x2A, value)
+            else -> DfmWriteCommand(if (dffg) 0x97 else 0x89, 0x00, value)
+        }
+    }
+
+    /**
+     * Formats a human-readable snapshot of the current BCM readback blocks (`0x27`, `0x29`, `0x40`, `0x41`)
+     * with raw hex payloads and decoded values for diagnostics and sharing.
+     */
+    fun formatBcmCaptureReport(cfg: DfmVehicleConfig = dfmConfig, faults: VehicleFaultState = faultState): String {
+        val hex41 = if (faults.rawPayload.isNotEmpty()) {
+            faults.rawPayload.joinToString(" ") { "%02X".format(it) }
+        } else {
+            "--"
+        }
+        return buildString {
+            appendLine("=== BCM / Follow-Me-Home Capture ===")
+            appendLine("Bus: ${diagnosticSummary()}")
+            appendLine("0x27 (SideView/PSA BSM): ${cfg.raw27Hex ?: "No response"}")
+            appendLine("0x29 (FMH/ADAS/Ambient/Tailgate): ${cfg.raw29Hex ?: "No response"}")
+            appendLine("0x40 (Courtesy/Locks/Mirrors): ${cfg.raw40Hex ?: "No response"}")
+            appendLine("0x41 (Faults): $hex41 (activeBits=${faults.activeBitCount})")
+            appendLine("--- Decoded ---")
+            appendLine("Follow Me Home (0x29 b0[7:6]): ${cfg.followMeHome ?: "--"}")
+            appendLine("Ceiling Delay (0x40 b0[7:6]): ${cfg.ceilingLightDelay ?: "--"} | Power Save (0x40 b0[5:4]): ${cfg.powerSavingTime ?: "--"}")
+            appendLine("SpeedLock=${cfg.speedLock ?: "--"} AutoRelock=${cfg.autoRelock ?: "--"} DrivingLatch=${cfg.drivingLatch ?: "--"}")
+            appendLine("RemoteWin=${cfg.remoteWindowClose ?: "--"} RemoteFeed=${cfg.remoteLockFeedback ?: "--"} MirrorsAutoFold=${cfg.externalMirrorsAutoFold ?: "--"}")
+            appendLine("AEB=${cfg.aebEnabled ?: "--"} FCW=${cfg.fcwEnabled ?: "--"} BSM=${cfg.blindSpotMonitoring ?: "--"} LKA=${cfg.lkaEnabled ?: "--"}")
+            appendLine("Ambient=${cfg.ambientLightEnabled ?: "--"} Color=${cfg.ambientLightColor ?: "--"} Bright=${cfg.ambientLightBrightness ?: "--"}")
+            appendLine("Tailgate=${cfg.electricTailgateEnabled ?: "--"} Delay=${cfg.electricTailgateDelay ?: "--"}")
+        }
     }
 
     /**
@@ -593,42 +799,68 @@ object TopwayCarState {
         if (payload == null || payload.isEmpty()) return null
         fun bit(byteIdx: Int, bitIdx: Int): Boolean? =
             payload.getOrNull(byteIdx)?.let { ((it.toInt() and 0xFF) ushr bitIdx) and 0x01 == 1 }
+        fun bit01(byteIdx: Int, bitIdx: Int): Int? =
+            payload.getOrNull(byteIdx)?.let { ((it.toInt() and 0xFF) ushr bitIdx) and 0x01 }
         fun bits(byteIdx: Int, startBit: Int, len: Int): Int? =
             payload.getOrNull(byteIdx)?.let {
                 val mask = (1 shl len) - 1
                 ((it.toInt() and 0xFF) ushr startBit) and mask
             }
+        val hex = payload.joinToString(" ") { "%02X".format(it) }
 
         return when (arg1) {
             CAN_CMD_DFM_CONFIG_27 -> previous.copy(
+                steeringSideView = bit(0, 1) ?: previous.steeringSideView,
+                psaBlindZoneDetect = bit(0, 0) ?: previous.psaBlindZoneDetect,
                 syncedFromEcu = true,
                 lastSyncMs = nowMs,
+                raw27Hex = hex,
+                last27Ms = nowMs,
             )
-            CAN_CMD_DFM_CONFIG_29 -> {
-                val followMe = bits(6, 2, 3) ?: previous.followMeHome
-                val ceilingDelay = bits(4, 5, 3) ?: previous.ceilingLightDelay
-                val powerSave = bits(4, 0, 4) ?: previous.powerSavingTime
-                val speedLock = bit(0, 5) ?: previous.speedLock
-                val autoRelock = bit(0, 4) ?: previous.autoRelock
-                val drivingLatch = bit(0, 3) ?: previous.drivingLatch
-                val remoteWin = bit(1, 5) ?: previous.remoteWindowClose
-                val remoteFeed = bits(3, 0, 4)?.coerceIn(0, 1) ?: previous.remoteLockFeedback
-                previous.copy(
-                    speedLock = speedLock,
-                    autoRelock = autoRelock,
-                    drivingLatch = drivingLatch,
-                    remoteLockFeedback = remoteFeed,
-                    remoteWindowClose = remoteWin,
-                    followMeHome = followMe,
-                    ceilingLightDelay = ceilingDelay,
-                    powerSavingTime = powerSave,
-                    syncedFromEcu = true,
-                    lastSyncMs = nowMs,
-                )
-            }
-            CAN_CMD_DFM_CONFIG_40 -> previous.copy(
+            CAN_CMD_DFM_CONFIG_29 -> previous.copy(
+                followMeHome = bits(0, 6, 2) ?: previous.followMeHome,
+                drivingLatch = bit(0, 5) ?: previous.drivingLatch,
+                aebEnabled = bit(0, 4) ?: previous.aebEnabled,
+                fcwEnabled = bit(0, 3) ?: previous.fcwEnabled,
+                steepSlopeDescent = bit(0, 2) ?: previous.steepSlopeDescent,
+                blindSpotMonitoring = bit(0, 1) ?: previous.blindSpotMonitoring,
+                rainAutoCloseWindow = bit(0, 0) ?: previous.rainAutoCloseWindow,
+                autoLockLeavingCar = bit(1, 7) ?: previous.autoLockLeavingCar,
+                pmPurification = bit(1, 6) ?: previous.pmPurification,
+                voiceControlSunroof = bit(1, 4) ?: previous.voiceControlSunroof,
+                sideViewImageAssist = bit01(1, 3) ?: previous.sideViewImageAssist,
+                meterBrightness = bits(4, 5, 3) ?: previous.meterBrightness,
+                ambientLightEnabled = bit(4, 4) ?: previous.ambientLightEnabled,
+                ambientLightColor = bits(4, 0, 4) ?: previous.ambientLightColor,
+                ambientLightBrightness = bits(5, 4, 4) ?: previous.ambientLightBrightness,
+                electricTailgateEnabled = bit(6, 7) ?: previous.electricTailgateEnabled,
+                electricTailgateAutoLock = bit(6, 6) ?: previous.electricTailgateAutoLock,
+                electricTailgateKick = bit(6, 5) ?: previous.electricTailgateKick,
+                electricTailgateDelay = bits(6, 2, 3) ?: previous.electricTailgateDelay,
+                preCollisionLevel = bits(7, 6, 2) ?: previous.preCollisionLevel,
+                autoMirrorFolding = bit(7, 5) ?: previous.autoMirrorFolding,
+                welcomeLights = bit(7, 3) ?: previous.welcomeLights,
+                lkaEnabled = bit(9, 7) ?: previous.lkaEnabled,
+                assistMode = bits(9, 6, 1) ?: previous.assistMode,
+                tsrEnabled = bit(9, 5) ?: previous.tsrEnabled,
+                drivingModeMemory = bit(9, 4) ?: previous.drivingModeMemory,
                 syncedFromEcu = true,
                 lastSyncMs = nowMs,
+                raw29Hex = hex,
+                last29Ms = nowMs,
+            )
+            CAN_CMD_DFM_CONFIG_40 -> previous.copy(
+                ceilingLightDelay = bits(0, 6, 2) ?: previous.ceilingLightDelay,
+                powerSavingTime = bits(0, 4, 2) ?: previous.powerSavingTime,
+                speedLock = bit(1, 7) ?: previous.speedLock,
+                autoRelock = bit(1, 6) ?: previous.autoRelock,
+                remoteLockFeedback = bit01(1, 5) ?: previous.remoteLockFeedback,
+                remoteWindowClose = bit(1, 4) ?: previous.remoteWindowClose,
+                externalMirrorsAutoFold = bit(1, 3) ?: previous.externalMirrorsAutoFold,
+                syncedFromEcu = true,
+                lastSyncMs = nowMs,
+                raw40Hex = hex,
+                last40Ms = nowMs,
             )
             else -> null
         }
@@ -802,11 +1034,20 @@ object TopwayCarState {
             val openMethod = clazz.getMethod("open", ShortArray::class.java)
             val filter = shortArrayOf(
                 WHAT_BACKLIGHT.toShort(),
+                WHAT_CANBOX_MODEL.toShort(),
+                WHAT_CANBOX_END.toShort(),
+                WHAT_AUX_201.toShort(),
                 WHAT_HEADLIGHT.toShort(),
+                WHAT_AUX_20B.toShort(),
+                WHAT_AUX_301.toShort(),
                 WHAT_CANBUS.toShort(),
+                WHAT_AUX_508.toShort(),
+                WHAT_AUX_9F1C.toShort(),
             )
             val result = openMethod.invoke(instance, filter) as? Int ?: -1
+            twOpenResult = result
             if (result != 0) {
+                lastTwError = "TWUtil.open returned $result"
                 AppLog.w("TopwayCarState: TWUtil.open(/dev/tw) returned $result")
                 return
             }
@@ -823,12 +1064,56 @@ object TopwayCarState {
 
             twUtil = instance
             twHandler = handler
-            AppLog.i("TopwayCarState: Listening for 0x0102 (backlight), 0x0204 (headlight), and 0x0501 (CANbus) on /dev/tw")
+            lastTwError = null
+            AppLog.i("TopwayCarState: Listening for Topway MCU & CANbox IDs (0x0102/0x010A/0x010B/0x0204/0x0501) on /dev/tw")
 
+            runCatching {
+                clazz.getMethod("write", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                    .invoke(instance, WHAT_CANBOX_MODEL, QUERY_STATE_ARG, 0)
+            }
             queryCurrentState()
         } catch (e: Exception) {
+            lastTwError = e.message ?: e.javaClass.simpleName
             AppLog.e("TopwayCarState: Failed to open TWUtil on /dev/tw", e)
         }
+    }
+
+    @Synchronized
+    fun retryStart(context: Context) {
+        if (!isSupported) return
+        if (twUtil == null) {
+            ensureStarted(context.applicationContext)
+        }
+    }
+
+    private fun invokeTwWrite4(instance: Any, what: Int, arg1: Int, arg2: Int, payload: ByteArray): Boolean {
+        val clazz = instance.javaClass
+        val method = runCatching {
+            clazz.getMethod(
+                "write",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Any::class.java,
+            )
+        }.getOrNull() ?: runCatching {
+            clazz.getMethod(
+                "write",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                ByteArray::class.java,
+            )
+        }.getOrNull() ?: clazz.methods.firstOrNull {
+            it.name == "write" && it.parameterTypes.size == 4 &&
+                it.parameterTypes[3].isAssignableFrom(ByteArray::class.java)
+        }
+        if (method == null) {
+            lastTwError = "TWUtil.write(int,int,int,byte[]) not found"
+            return false
+        }
+        method.invoke(instance, what, arg1, arg2, payload)
+        return true
     }
 
     @Synchronized
@@ -853,44 +1138,51 @@ object TopwayCarState {
                 write3.invoke(instance, WHAT_BACKLIGHT, QUERY_STATE_ARG, 0)
             }
             runCatching {
-                val write4 = clazz.getMethod(
-                    "write",
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    Any::class.java,
-                )
                 for (cmd in intArrayOf(CAN_CMD_DFM_VEHICLE_INFO, CAN_CMD_HVAC, CAN_CMD_DOORS)) {
                     val queryPayload = byteArrayOf(cmd.toByte(), 0x00)
-                    write4.invoke(instance, WHAT_CANBUS, CAN_CMD_QUERY, queryPayload.size, queryPayload)
+                    invokeTwWrite4(instance, WHAT_CANBUS, CAN_CMD_QUERY, queryPayload.size, queryPayload)
                 }
             }
         } catch (e: Exception) {
+            lastTwError = e.message ?: e.javaClass.simpleName
             AppLog.w("TopwayCarState: Failed to query initial /dev/tw state: ${e.message}")
         }
     }
 
     /**
-     * Queries Raise Dongfeng BCM configuration blocks (`0x27`, `0x29`, `0x40`) and faults (`0x41`)
-     * via CANbox `0x90`, matching `Dfjy17RZCActivity.onResume`.
+     * Queries Raise Dongfeng BCM configuration blocks (`0x27`, `0x29`, `0x40`), faults (`0x41`),
+     * and vehicle body info (`0x7D`) via CANbox `0x90`, matching `Dfjy17RZCActivity.onResume`
+     * (`0x10A 0xFF` -> 30ms -> 1-byte `0x27`/`0x29`/`0x40`/`0x41` -> 2-byte `0x7D` -> `0x10B 0xFF`).
      */
     @Synchronized
     fun queryDfmConfig() {
         val instance = twUtil ?: return
+        lastCanQueryMs = System.currentTimeMillis()
         try {
             val clazz = instance.javaClass
-            val write4 = clazz.getMethod(
-                "write",
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Any::class.java,
+            val write3 = runCatching {
+                clazz.getMethod(
+                    "write",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                )
+            }.getOrNull()
+
+            write3?.invoke(instance, WHAT_CANBOX_MODEL, QUERY_STATE_ARG, 0)
+
+            val steps = listOf<() -> Unit>(
+                { invokeTwWrite4(instance, WHAT_CANBUS, CAN_CMD_QUERY, 1, byteArrayOf(CAN_CMD_DFM_CONFIG_27.toByte())) },
+                { invokeTwWrite4(instance, WHAT_CANBUS, CAN_CMD_QUERY, 1, byteArrayOf(CAN_CMD_DFM_CONFIG_29.toByte())) },
+                { invokeTwWrite4(instance, WHAT_CANBUS, CAN_CMD_QUERY, 1, byteArrayOf(CAN_CMD_DFM_CONFIG_40.toByte())) },
+                { invokeTwWrite4(instance, WHAT_CANBUS, CAN_CMD_QUERY, 1, byteArrayOf(CAN_CMD_DFM_FAULT.toByte())) },
+                { invokeTwWrite4(instance, WHAT_CANBUS, CAN_CMD_QUERY, 2, byteArrayOf(CAN_CMD_DFM_VEHICLE_INFO.toByte(), 0x00)) },
+                { write3?.invoke(instance, WHAT_CANBOX_END, QUERY_STATE_ARG, 0) },
             )
-            for (cmd in intArrayOf(CAN_CMD_DFM_CONFIG_27, CAN_CMD_DFM_CONFIG_29, CAN_CMD_DFM_CONFIG_40, CAN_CMD_DFM_FAULT)) {
-                val queryPayload = byteArrayOf(cmd.toByte())
-                write4.invoke(instance, WHAT_CANBUS, CAN_CMD_QUERY, queryPayload.size, queryPayload)
+            steps.forEachIndexed { index, action ->
+                mainHandler.postDelayed({ runCatching { action() } }, (index + 1) * 30L)
             }
-            AppLog.i("TopwayCarState: Queried DFM BCM config (0x27, 0x29, 0x40, 0x41)")
+            AppLog.i("TopwayCarState: Scheduled OEM DFM BCM query sequence (0x10A -> 0x27/0x29/0x40/0x41/0x7D -> 0x10B)")
         } catch (e: Exception) {
             AppLog.w("TopwayCarState: Failed to query DFM BCM config: ${e.message}")
         }
@@ -961,20 +1253,29 @@ object TopwayCarState {
         if (!isSupported) return
         val instance = twUtil ?: return
         try {
-            val clazz = instance.javaClass
-            val write4 = clazz.getMethod(
-                "write",
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Any::class.java,
-            )
             val payload = byteArrayOf(sub.toByte(), value.toByte())
-            write4.invoke(instance, WHAT_CANBUS, cmd, payload.size, payload)
-            AppLog.i("TopwayCarState: Wrote DFM setting cmd=0x%02X sub=%d val=%d".format(cmd, sub, value))
+            if (invokeTwWrite4(instance, WHAT_CANBUS, cmd, payload.size, payload)) {
+                AppLog.i("TopwayCarState: Wrote DFM setting cmd=0x%02X sub=0x%02X val=%d".format(cmd, sub, value))
+            }
         } catch (e: Exception) {
+            lastTwError = e.message ?: e.javaClass.simpleName
             AppLog.w("TopwayCarState: Failed to write DFM setting: ${e.message}")
         }
+    }
+
+    /**
+     * Writes a BCM setting using the verified OEM command table (`Dfjy17` vs `Dffg` `0x97`).
+     */
+    fun writeDfmFeature(featureKey: String, value: Int) {
+        val resolved = resolveDfmWriteCommand(featureKey, value)
+        writeDfmSetting(resolved.cmd, resolved.sub, resolved.value)
+    }
+
+    /**
+     * Triggers TPMS calibration/reset (`ah(0x89, 0x0C, 0)` in `com.tw.car.p`).
+     */
+    fun resetTpms() {
+        writeDfmFeature("tpms_reset", 0)
     }
 
     /**
@@ -1089,6 +1390,14 @@ object TopwayCarState {
         nowMs: Long = System.currentTimeMillis(),
     ) {
         when (what) {
+            WHAT_CANBOX_MODEL -> {
+                val model = (obj as? String)?.trim()
+                if (!model.isNullOrEmpty()) {
+                    canboxModelString = model
+                    dfmProtocolVariant = detectProtocolVariant(model)
+                    AppLog.i("TopwayCarState: /dev/tw 0x010A model='$model' -> variant=$dfmProtocolVariant")
+                }
+            }
             WHAT_HEADLIGHT -> {
                 val parsedNight = parseHeadlightNight(what, arg1)
                 if (parsedNight != null) {
@@ -1105,17 +1414,28 @@ object TopwayCarState {
                 updateState(newNight = parsedNight, newDayRaw = dayRaw, newNightRaw = nightRaw, nowMs = nowMs)
             }
             WHAT_CANBUS -> {
-                val payload = obj as? ByteArray
-                if (snifferEnabled && payload != null) {
+                val payload = when (obj) {
+                    is ByteArray -> obj
+                    is IntArray -> ByteArray(obj.size) { obj[it].toByte() }
+                    is ShortArray -> ByteArray(obj.size) { obj[it].toByte() }
+                    else -> null
+                }
+                totalCanFramesReceived += 1
+                lastCanFrameMs = nowMs
+                lastCanArg1 = arg1
+                if (payload != null) {
                     val hex = payload.joinToString(" ") { "%02X".format(it) }
-                    val rec = CanFrameRecord(nowMs, what, arg1, arg2, hex)
-                    synchronized(snifferBuffer) {
-                        if (snifferBuffer.size >= MAX_SNIFFER_FRAMES) snifferBuffer.removeFirst()
-                        snifferBuffer.addLast(rec)
-                    }
-                    dispatchOnMain {
-                        for (listener in listeners) {
-                            listener.onCanFrameSniffed(rec)
+                    lastCanPayloadHex = hex
+                    if (snifferEnabled) {
+                        val rec = CanFrameRecord(nowMs, what, arg1, arg2, hex)
+                        synchronized(snifferBuffer) {
+                            if (snifferBuffer.size >= MAX_SNIFFER_FRAMES) snifferBuffer.removeFirst()
+                            snifferBuffer.addLast(rec)
+                        }
+                        dispatchOnMain {
+                            for (listener in listeners) {
+                                listener.onCanFrameSniffed(rec)
+                            }
                         }
                     }
                 }
@@ -1369,6 +1689,9 @@ object TopwayCarState {
             climateState = null
             faultState = VehicleFaultState()
             dfmConfig = DfmVehicleConfig()
+            canboxModelString = null
+            dfmProtocolVariant = DfmProtocolVariant.DFJY17
+            lastCanQueryMs = 0L
             snifferEnabled = false
         }
         synchronized(snifferBuffer) { snifferBuffer.clear() }

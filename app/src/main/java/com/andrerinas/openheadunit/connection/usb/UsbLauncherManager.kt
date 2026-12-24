@@ -782,6 +782,17 @@ class UsbLauncherManager(val service: AapService) {
         // After AOA switch the device re-enumerates and appears as a new USB device — we must
         // request permission for this new device before openDevice(), or SecurityException occurs.
         for (device in deviceList) {
+            if (UsbDeviceIdentityPolicy.isAppleCarPlayVendor(device.vendorId) && settings.enableCarPlay) {
+                val deviceName = UsbDeviceCompat(device).uniqueName
+                if (usbManager.hasPermission(device)) {
+                    AppLog.i("Found Apple USB device with permission: $deviceName. Launching CarPlayService.")
+                    com.andrerinas.openheadunit.carplay.CarPlayService.startUsb(service, device)
+                } else {
+                    AppLog.i("Found Apple USB device without permission: $deviceName")
+                    askOrWait(device, sourceOf(tier, settingsRestart), settingsRestart)
+                }
+                return
+            }
             if (UsbDeviceCompat.isInAccessoryMode(device)) {
                 val deviceName = UsbDeviceCompat(device).uniqueName
                 AppLog.i("Found device already in accessory mode: $deviceName")

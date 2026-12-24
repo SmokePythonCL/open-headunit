@@ -22,6 +22,7 @@
     <!-- Already in accessory mode. Widening this set means widening the policy with it. -->
     <usb-device vendor-id="6353" product-id="11520" />  <!-- 0x18D1:0x2D00 accessory -->
     <usb-device vendor-id="6353" product-id="11521" />  <!-- 0x18D1:0x2D01 accessory + ADB -->
+    <usb-device vendor-id="1452" />                     <!-- 0x05AC Apple iPhone (CarPlay) -->
 
     <!--
         Vendor class. This is the accessory interface, and also how modern Android presents MTP,

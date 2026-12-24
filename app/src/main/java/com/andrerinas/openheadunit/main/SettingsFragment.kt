@@ -160,7 +160,7 @@ class SettingsFragment : Fragment() {
         // Automation
         "autoStartSettings", "autoConnectSettings", "enableCarLauncher", "enableVehicleFeatures", "showVehicleOsd",
         // Vehicle & CarPlay
-        "enableCarPlay", "carPlayWirelessEnabled", "vehicleTelemetry", "vehicleSettings", "galaSpeedVolume",
+        "enableCarPlay", "carPlayWirelessEnabled", "vehicleTelemetry", "enableDfmVehicleSettings", "vehicleSettings", "galaSpeedVolume",
         // Navigation
         "gpsNavigation", "sendVehicleTelemetry",
         // Graphic
@@ -295,6 +295,7 @@ class SettingsFragment : Fragment() {
     private var pendingGalaSpeedVolume by pending::galaSpeedVolume
     private var pendingEnableCarPlay by pending::enableCarPlay
     private var pendingCarPlayWirelessEnabled by pending::carPlayWirelessEnabled
+    private var pendingEnableDfmVehicleSettings by pending::enableDfmVehicleSettings
 
     private var requiresRestart = false
     private var requiresServiceRestart = false
@@ -761,6 +762,7 @@ class SettingsFragment : Fragment() {
         pendingGalaSpeedVolume?.let { if (it != settings.galaSpeedVolume) settings.galaSpeedVolume = it }
         pendingEnableCarPlay?.let { if (it != settings.enableCarPlay) settings.enableCarPlay = it }
         pendingCarPlayWirelessEnabled?.let { if (it != settings.carPlayWirelessEnabled) settings.carPlayWirelessEnabled = it }
+        pendingEnableDfmVehicleSettings?.let { if (it != settings.enableDfmVehicleSettings) settings.enableDfmVehicleSettings = it }
 
         settings.commit()
         AppLog.init(settings, requireContext().applicationContext)
@@ -2571,17 +2573,33 @@ class SettingsFragment : Fragment() {
             }
         ))
 
-        items.add(SettingItem.SettingEntry(
-            stableId = "vehicleSettings",
-            nameResId = R.string.vehicle_settings_title,
-            value = getString(R.string.vehicle_settings_desc),
-            searchKeywords = "follow me home lights locks maintenance ecu bcm climate",
-            onClick = {
-                try {
-                    findNavController().navigate(R.id.action_settingsFragment_to_vehicleSettingsFragment)
-                } catch (_: Exception) { }
+        val dfmSettingsEnabled = pendingEnableDfmVehicleSettings ?: settings.enableDfmVehicleSettings
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "enableDfmVehicleSettings",
+            nameResId = R.string.enable_dfm_vehicle_settings_title,
+            descriptionResId = R.string.enable_dfm_vehicle_settings_desc,
+            isChecked = dfmSettingsEnabled,
+            searchKeywords = "follow me home bcm lights locks ecu vehicle settings",
+            onCheckedChanged = { isChecked ->
+                pendingEnableDfmVehicleSettings = isChecked
+                checkChanges()
+                updateSettingsList()
             }
         ))
+
+        if (dfmSettingsEnabled) {
+            items.add(SettingItem.SettingEntry(
+                stableId = "vehicleSettings",
+                nameResId = R.string.vehicle_settings_title,
+                value = getString(R.string.vehicle_settings_desc),
+                searchKeywords = "follow me home lights locks maintenance ecu bcm climate",
+                onClick = {
+                    try {
+                        findNavController().navigate(R.id.action_settingsFragment_to_vehicleSettingsFragment)
+                    } catch (_: Exception) { }
+                }
+            ))
+        }
 
         val vehicleFeaturesEnabled = pendingEnableVehicleFeatures ?: settings.enableVehicleFeatures
         items.add(SettingItem.ToggleSettingEntry(

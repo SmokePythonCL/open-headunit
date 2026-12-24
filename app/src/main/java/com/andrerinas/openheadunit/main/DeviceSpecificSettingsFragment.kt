@@ -98,6 +98,33 @@ class DeviceSpecificSettingsFragment : Fragment() {
                 ))
             }
         }
+
+        val conflictingApps = listOf(
+            "com.zjinnova.zlink" to "Z-Link",
+            "gb.xxy.hr" to "Headunit Reloaded",
+        ).filter { (pkg, _) ->
+            runCatching {
+                requireContext().packageManager.getPackageInfo(pkg, 0)
+                true
+            }.getOrDefault(false)
+        }.map { it.second }
+        if (conflictingApps.isNotEmpty()) {
+            items.add(SettingItem.SettingEntry(
+                stableId = "topwayUsbConflictCheck",
+                nameResId = R.string.device_specific_head_unit_model,
+                value = "USB/CarPlay conflict detected: ${conflictingApps.joinToString(", ")}",
+                isEnabled = true,
+                onClick = {
+                    MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
+                        .setTitle("USB / CarPlay Conflict Warning")
+                        .setMessage(
+                            "Detected installed packages (${conflictingApps.joinToString(", ")}) that can intercept USB/AOA/CarPlay on Topway head units. Clear their USB defaults in Android Settings if OpenHeadunit fails to capture USB."
+                        )
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                }
+            ))
+        }
         settingsAdapter.submitList(items)
     }
 
