@@ -61,15 +61,17 @@ internal class CanBitDiff {
     }
 
     fun changes(): List<BitChange> = after.flatMap { (key, now) ->
-        val was = before[key] ?: return@flatMap emptyList<BitChange>()
-        (0 until minOf(was.high.size, now.high.size)).flatMap { at ->
-            val wentHigh = now.high[at].toInt() and was.high[at].toInt().inv()
-            val wentLow = now.low[at].toInt().inv() and was.low[at].toInt()
-            val moved = (wentHigh or wentLow) and 0xFF
+        val was = before[key]
+        (0 until minOf(was?.high?.size ?: now.high.size, now.high.size)).flatMap { at ->
+            val high = now.high[at].toInt()
+            val low = now.low[at].toInt()
+            // The car sends most frames once per change, so without a baseline doing and undoing is all there is.
+            val moved = if (was == null) high xor low
+            else (high and was.high[at].toInt().inv()) or (low.inv() and was.low[at].toInt())
             (7 downTo 0).filter { (moved ushr it) and 1 == 1 }.map { BitChange(key, at, it) }
         }
     }
 
-    /** Frames that appeared only after the action, which leaves nothing to compare them with. */
+    /** Frames that appeared only after the action, and may have changed bits not in [changes]. */
     fun newFrames(): List<FrameKey> = after.keys.filter { it !in before }
 }

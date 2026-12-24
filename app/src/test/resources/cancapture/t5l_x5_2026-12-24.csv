@@ -1,0 +1,88 @@
+uptime_ms,step,phase,arg1_hex,payload_hex
+833050,trip,trip,7D,00 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58
+841640,trip,trip,7D,00 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58
+841840,trip,trip,40,C0 F8 00 00
+841861,trip,trip,7D,00 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58 58
+911066,handbrake,idle,7D,05 41
+990629,handbrake,after,7D,01 80
+990762,handbrake,after,7D,01 C0
+992462,handbrake,after,7D,01 80
+992510,handbrake,after,7D,01 00
+1006545,reverse,action,7D,06 0B
+1010449,reverse,action,7D,06 09
+1023142,reverse,action,7D,06 0B
+1027347,reverse,action,7D,06 09
+1039364,door_fl,idle,7D,05 01
+1045453,door_fl,action,7D,05 41
+1049354,door_fl,action,7D,05 01
+1057459,door_fl,action,7D,05 41
+1061361,door_fl,action,7D,05 01
+1091461,door_fr,action,7D,05 81
+1094758,door_fr,action,7D,05 01
+1107767,door_rl,action,7D,05 11
+1111260,door_rl,action,7D,05 01
+1121863,door_rr,action,7D,05 21
+1125262,door_rr,action,7D,05 01
+1130261,trunk,idle,7D,05 41
+1136071,trunk,idle,7D,05 01
+1143871,trunk,action,7D,05 09
+1147773,trunk,action,7D,05 01
+1153969,trunk,after,7D,05 41
+1158272,trunk,after,7D,05 01
+1160265,hood,idle,7D,05 41
+1166378,hood,idle,7D,05 01
+1176775,lights_position,action,7D,01 80
+1180773,lights_position,action,7D,01 00
+1185593,lights_low,idle,7D,01 80
+1186643,lights_low,idle,7D,01 00
+1191571,lights_low,action,7D,01 80
+1191632,lights_low,action,7D,01 C0
+1196819,lights_low,after,7D,01 80
+1196981,lights_low,after,7D,01 00
+1205729,lights_high,action,7D,01 60
+1229382,lights_high,action,7D,01 80
+1229429,lights_high,action,7D,01 C0
+1230359,lights_high,action,7D,01 E0
+1234646,lights_high,action,7D,01 C0
+1235187,lights_high,action,7D,01 80
+1235223,lights_high,action,7D,01 00
+1243860,turn_left,action,7D,01 10
+1244209,turn_left,action,7D,01 00
+1244562,turn_left,action,7D,01 10
+1244923,turn_left,action,7D,01 00
+1245276,turn_left,action,7D,01 10
+1245624,turn_left,action,7D,01 00
+1245973,turn_left,action,7D,01 10
+1246326,turn_left,action,7D,01 00
+1246676,turn_left,action,7D,01 10
+1247036,turn_left,action,7D,01 00
+1247377,turn_left,action,7D,01 10
+1247738,turn_left,action,7D,01 00
+1251314,turn_right,idle,7D,01 08
+1251663,turn_right,idle,7D,01 00
+1252024,turn_right,idle,7D,01 08
+1252364,turn_right,idle,7D,01 00
+1252715,turn_right,idle,7D,01 08
+1253075,turn_right,idle,7D,01 00
+1257726,turn_right,action,7D,01 08
+1258087,turn_right,action,7D,01 00
+1258440,turn_right,action,7D,01 08
+1258789,turn_right,action,7D,01 00
+1259137,turn_right,action,7D,01 08
+1259490,turn_right,action,7D,01 00
+1259849,turn_right,action,7D,01 08
+1260188,turn_right,action,7D,01 00
+1260553,turn_right,action,7D,01 08
+1260902,turn_right,action,7D,01 00
+1261250,turn_right,action,7D,01 08
+1261603,turn_right,action,7D,01 00
+1336836,engine,action,7D,06 01
+1337017,engine,action,7D,08 00 00
+1340739,engine,after,7D,06 09
+1344570,engine,after,03,00 00 00 00 00 00 00 00
+1344594,engine,after,40,C0 F8 00 00
+1389754,engine,after,7D,05 41
+1397055,engine,after,7D,05 01
+1418167,engine,after,7D,05 41
+1420242,engine,after,7D,06 01
+1423260,engine,after,7D,05 01

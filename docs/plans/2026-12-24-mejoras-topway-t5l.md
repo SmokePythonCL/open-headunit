@@ -1,6 +1,6 @@
 # Plan: mejoras para la Topway T3L en el Forthing T5 L
 
-Estado: **fase 1 implementada, sin probar en el auto**. El resto sigue en borrador.
+Estado: **fase 1 implementada y captura estacionado hecha; falta un viaje**. El resto sigue en borrador.
 
 ## Punto de partida
 
@@ -30,8 +30,7 @@ En **Información del vehículo → Captura CAN guiada**.
 - El archivo se reproduce en un test con `CanFrames.parse` y `TopwayCarState.handleTwMessage`.
 
 ### 1.2 Caducidad
-- Velocidad y RPM vencen a los 3 s sin trama; freno, cinturones y luces, a los 10 s. Son valores estimados hasta medir en la fase 2.
-- **La reversa no vence.** Si la ECU solo avisa al cambiar, vencería con la reversa puesta y taparía la cámara.
+- Solo vencen velocidad y RPM, a los 3 s sin trama. El auto avisa una vez por cambio, así que freno, luces y reversa valen aunque no se repitan.
 - Una trama que dice "sin valor" no renueva el dato anterior.
 
 ### 1.3 Datos desconocidos hacia Android Auto
@@ -40,7 +39,22 @@ En **Información del vehículo → Captura CAN guiada**.
 
 ## Fase 2. Validación en el auto 🚗
 
-1. Hacer la captura guiada completa.
+### Resultado de la captura estacionado (2026-12-24)
+
+La radio se identifica como variante `X5`.
+
+| Dato | Resultado |
+|---|---|
+| Reversa, contacto, posición, bajas, altas, intermitentes | Coinciden con la tabla |
+| Puertas y portalón | Llegan en `7D/05`, con izquierda y derecha al revés. Corregido |
+| Freno de mano | El bit queda siempre en "puesto". Se trata como desconocido |
+| Cinturones, limpiaparabrisas, seguros, capó | El auto no los informa (pasos hechos, ninguna trama) |
+| RPM | Nada con el motor en ralentí. Confirmar en el viaje |
+| Ajustes BCM | Solo responde `0x40`. La pantalla original X5 no ofrece ninguno |
+
+### Pendiente
+
+1. Grabar un viaje corto para saber si llegan velocidad, RPM, odómetro y temperaturas.
 2. Comparar velocidad, RPM, kilometraje y temperaturas contra el tablero.
 3. Medir cada cuánto llega cada trama, y si la reversa se repite o llega una sola vez.
 4. Probar la tecla Phone sin llamada, con una entrante y durante una llamada.
@@ -102,7 +116,7 @@ Los intervalos de aceite, neumáticos y revisión general ya existen, pero solo 
 
 ## Fase 5. Home Assistant
 
-- Al conectarse al Wi-Fi de casa, enviar a un webhook: odómetro, autonomía, voltaje, resumen del último viaje, y puertas o seguros abiertos.
+- Al conectarse al Wi-Fi de casa, enviar a un webhook: puertas abiertas y, si el viaje de prueba confirma que llegan, odómetro, autonomía, voltaje y resumen del último viaje. Los seguros no se pueden saber.
 - Al cortar el contacto la radio puede dormirse antes de enviar, así que el resumen se guarda y sale en la próxima conexión.
 - Apagado por defecto. No envía VIN ni ubicación. La dirección del webhook funciona como contraseña: no va a logs ni al respaldo de ajustes.
 - Es de una sola vía: Home Assistant no puede mandar órdenes al auto.

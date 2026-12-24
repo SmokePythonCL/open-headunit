@@ -5,10 +5,9 @@ import com.andrerinas.openheadunit.utils.TopwayCarState.VehicleTelemetryState
 /**
  * Turns a reading back into "unknown" once its frame stops coming.
  *
- * The timeouts are guesses until the car's real frame rates are measured. Reverse is left out on
- * purpose: if the box only reports it on change, expiring it would bring the projection back over
- * the camera while still reversing. Odometer, range, fuel and temperatures change slowly enough to
- * keep, and ACC has its own broadcast.
+ * Only for readings that never rest while driving. A T5 L captured on 2026-12-24 sends the status
+ * and lights frames once per change, so a handbrake, a reverse gear or a lamp left as it is stays
+ * silent and still holds. The 3 s are a guess until a trip is captured.
  */
 internal class TopwayTelemetryFreshness {
 
@@ -19,10 +18,6 @@ internal class TopwayTelemetryFreshness {
     ) {
         SPEED(3_000L, { it.speedKmh != null }, { it.copy(speedKmh = null) }),
         RPM(3_000L, { it.rpm != null }, { it.copy(rpm = null) }),
-        STATUS(10_000L, { it.handbrakeEngaged != null }, {
-            it.copy(handbrakeEngaged = null, driverSeatBeltFastened = null, passengerSeatBeltFastened = null)
-        }),
-        LIGHTS(10_000L, { it.exteriorLights != null }, { it.copy(exteriorLights = null) }),
     }
 
     private val lastSeenMs = HashMap<Group, Long>()

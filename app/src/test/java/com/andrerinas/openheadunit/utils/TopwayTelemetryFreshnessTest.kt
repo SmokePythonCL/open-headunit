@@ -47,13 +47,15 @@ class TopwayTelemetryFreshnessTest {
     }
 
     @Test
-    fun `reverse and slow readings outlive the status frame`() {
+    fun `readings the car sends once per change never expire`() {
         frame(0L, 0x06, 0x0B)
+        frame(0L, 0x01, 0xC0)
         frame(0L, 0x09, 130)
         TopwayCarState.expireStaleTelemetry(60_000L)
-        assertNull(state.handbrakeEngaged)
+        assertEquals(true, state.handbrakeEngaged)
         assertEquals(true, state.reverseGear)
         assertEquals(true, state.accOn)
+        assertEquals(true, state.exteriorLights!!.lowBeam)
         assertEquals(90, state.coolantTempC)
     }
 

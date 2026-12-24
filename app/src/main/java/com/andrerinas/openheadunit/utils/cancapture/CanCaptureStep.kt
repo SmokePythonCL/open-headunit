@@ -15,11 +15,11 @@ internal enum class CanCaptureStep(
 ) {
     HANDBRAKE("handbrake", R.string.can_capture_step_handbrake, info(0x06, 0)),
     REVERSE("reverse", R.string.can_capture_step_reverse, info(0x06, 1)),
-    DOOR_FL("door_fl", R.string.can_capture_step_door_fl, door(7)),
-    DOOR_FR("door_fr", R.string.can_capture_step_door_fr, door(6)),
-    DOOR_RL("door_rl", R.string.can_capture_step_door_rl, door(5)),
-    DOOR_RR("door_rr", R.string.can_capture_step_door_rr, door(4)),
-    TRUNK("trunk", R.string.can_capture_step_trunk, door(3)),
+    DOOR_FL("door_fl", R.string.can_capture_step_door_fl, door(7, x5Bit = 6)),
+    DOOR_FR("door_fr", R.string.can_capture_step_door_fr, door(6, x5Bit = 7)),
+    DOOR_RL("door_rl", R.string.can_capture_step_door_rl, door(5, x5Bit = 4)),
+    DOOR_RR("door_rr", R.string.can_capture_step_door_rr, door(4, x5Bit = 5)),
+    TRUNK("trunk", R.string.can_capture_step_trunk, door(3, x5Bit = 3)),
     HOOD("hood", R.string.can_capture_step_hood, listOf(BitChange(DOORS, 0, 2))),
     LIGHTS_POSITION("lights_position", R.string.can_capture_step_lights_position, info(0x01, 7)),
     LIGHTS_LOW("lights_low", R.string.can_capture_step_lights_low, info(0x01, 6)),
@@ -38,5 +38,6 @@ private val DOORS = FrameKey(TopwayCarState.CAN_CMD_DOORS, null)
 private fun info(sub: Int, bit: Int, at: Int = 1): List<BitChange> =
     listOf(BitChange(FrameKey(TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO, sub), at, bit))
 
-/** Doors come in two frames; which one this car uses is part of what the capture answers. */
-private fun door(bit: Int): List<BitChange> = listOf(BitChange(DOORS, 0, bit)) + info(0x0E, bit)
+/** Doors come in one of three frames, depending on the CANbox; see [TopwayCarState.parseRaiseDoors]. */
+private fun door(bit: Int, x5Bit: Int): List<BitChange> =
+    listOf(BitChange(DOORS, 0, bit)) + info(0x0E, bit) + info(0x05, x5Bit)

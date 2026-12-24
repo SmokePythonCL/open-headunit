@@ -196,6 +196,19 @@ class TopwayCarStateTest {
         TopwayCarState.resetForTests()
     }
 
+    /** Captured on the user's T5 L, one door at a time; `0x01` is everything closed. */
+    @Test
+    fun `parseRaiseDoors decodes the X5 box frame`() {
+        fun doors(b1: Int) = TopwayCarState.parseRaiseDoors(
+            TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO, byteArrayOf(0x05, b1.toByte()))
+        assertEquals(TopwayCarState.DoorState(), doors(0x01))
+        assertEquals(TopwayCarState.DoorState(frontLeftOpen = true), doors(0x41))
+        assertEquals(TopwayCarState.DoorState(frontRightOpen = true), doors(0x81))
+        assertEquals(TopwayCarState.DoorState(rearLeftOpen = true), doors(0x11))
+        assertEquals(TopwayCarState.DoorState(rearRightOpen = true), doors(0x21))
+        assertEquals(TopwayCarState.DoorState(trunkOpen = true), doors(0x09))
+    }
+
     @Test
     fun `parseRaiseDoors decodes 0x24 and 0x7D sub 0x0E door bitmasks`() {
         // 0x24 requires bit0 (0x01) validity flag + bit7 (0x80 = frontRight) + bit3 (0x08 = trunk)

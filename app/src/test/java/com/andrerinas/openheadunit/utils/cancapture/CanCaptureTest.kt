@@ -93,6 +93,51 @@ class CanCaptureTest {
         assertEquals(17, TopwayCarState.telemetryState.vin!!.length)
     }
 
+    /** Frames recorded on the user's T5 L: reverse in, then out, with nothing sent before. */
+    @Test
+    fun `the real reverse capture matches without a baseline`() {
+        CanCaptureSession.startBaseline(context)
+        CanCaptureSession.startAction()
+        frame(1_006_545L, 0x06, 0x0B)
+        assertEquals(true, TopwayCarState.telemetryState.reverseGear)
+        frame(1_010_449L, 0x06, 0x09)
+        assertEquals(false, TopwayCarState.telemetryState.reverseGear)
+        CanCaptureSession.finishAction()
+        assertEquals(listOf(BitChange(FrameKey(info, 6), 1, 1)), CanCaptureSession.result!!.changes)
+        assertTrue(CanCaptureSession.result!!.matchesTable)
+    }
+
+    /** The whole guided capture of the user's T5 L, as exported by the app. */
+    @Test
+    fun `the car capture matches the table for what the car reports`() {
+        TopwayCarState.handleTwMessage(
+            TopwayCarState.WHAT_CANBOX_MODEL, 0, 0, "T3L.3.19-100-FF1-A3931D-221213-X5")
+        val frames = javaClass.getResourceAsStream("/cancapture/t5l_x5_2026-12-24.csv")!!
+            .bufferedReader().readLines().mapNotNull { CanFrames.parse(it) }
+        val matched = CanCaptureStep.values().filter { step ->
+            val diff = CanBitDiff()
+            diff.startBaseline()
+            diff.startAction()
+            frames.filter { it.step == step.id && it.phase == "action" }.forEach { diff.add(it.arg1, it.payload) }
+            step.expected.any { it in diff.changes() }
+        }
+        assertEquals(
+            listOf(
+                CanCaptureStep.REVERSE, CanCaptureStep.DOOR_FL, CanCaptureStep.DOOR_FR, CanCaptureStep.DOOR_RL,
+                CanCaptureStep.DOOR_RR, CanCaptureStep.TRUNK, CanCaptureStep.LIGHTS_POSITION, CanCaptureStep.LIGHTS_LOW,
+                CanCaptureStep.LIGHTS_HIGH, CanCaptureStep.TURN_LEFT, CanCaptureStep.TURN_RIGHT,
+            ),
+            matched,
+        )
+        for (f in frames) {
+            TopwayCarState.handleTwMessage(TopwayCarState.WHAT_CANBUS, f.arg1, 0, f.payload, f.uptimeMs, f.uptimeMs)
+        }
+        assertNull(TopwayCarState.telemetryState.handbrakeEngaged)
+        assertNull(TopwayCarState.telemetryState.driverSeatBeltFastened)
+        assertEquals(false, TopwayCarState.telemetryState.reverseGear)
+        assertEquals("the key was out at the end", false, TopwayCarState.telemetryState.accOn)
+    }
+
     @Test
     fun `a wrong bit does not match the table`() {
         CanCaptureSession.startBaseline(context)

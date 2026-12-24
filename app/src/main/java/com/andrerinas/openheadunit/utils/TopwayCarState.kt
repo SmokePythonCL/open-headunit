@@ -62,6 +62,7 @@ object TopwayCarState {
     /** Sub-frames of [CAN_CMD_DFM_VEHICLE_INFO] read in more than one place; see [parseDfmTelemetry]. */
     private const val DFM_SUB_LIGHTS = 0x01
     private const val DFM_SUB_STATUS = 0x06
+    private const val DFM_SUB_DOORS_X5 = 0x05
     private const val DFM_SKYLIGHT_CLOSED = 1
 
     /** Raise (`02:Raise / FF:Dongfeng`) vehicle fault/failure diagnostic frame ID (`0x41`). */
@@ -331,6 +332,14 @@ object TopwayCarState {
         }
     }
 
+    /**
+     * The `X5` box always says handbrake on and belts off, and sends nothing when they change
+     * (T5 L captured 2026-12-24). Passed on, the phone would think the car is parked for good.
+     */
+    private fun withoutUnreported(reading: VehicleTelemetryState): VehicleTelemetryState =
+        if (boxCode(canboxModelString) != "X5") reading
+        else reading.copy(handbrakeEngaged = null, driverSeatBeltFastened = null, passengerSeatBeltFastened = null)
+
     private fun scheduleExpiry() {
         val handler = twHandler ?: return
         if (expiryScheduled) return
@@ -473,12 +482,13 @@ object TopwayCarState {
      * matching `com.tw.car.o.handleMessage`.
      */
     fun detectProtocolVariant(modelString: String?): DfmProtocolVariant {
-        val code = modelString?.split("-")?.getOrNull(5)?.trim() ?: return DfmProtocolVariant.DFJY17
-        return when (code) {
+        return when (boxCode(modelString)) {
             "360", "S560", "X5" -> DfmProtocolVariant.DFFG_97
             else -> DfmProtocolVariant.DFJY17
         }
     }
+
+    private fun boxCode(modelString: String?): String? = modelString?.split("-")?.getOrNull(5)?.trim()
 
     /** Sub-ids of command `0x80`, from the table `Dfjy17RZCActivity` fills in `bc(String, int[])`. */
     private val DFM_WRITES_80 = mapOf(
@@ -896,7 +906,9 @@ object TopwayCarState {
 
     /**
      * Parses Raise Dongfeng Door Status from either `arg1 = 0x24` (`Lcom/tw/service/g;`)
-     * or `arg1 = 0x7D` with `sub = 0x0E` (`Lcom/tw/service/n;`).
+     * or `arg1 = 0x7D` with `sub = 0x0E` (`Lcom/tw/service/n;`) or `sub = 0x05`, which is what a
+     * T5 L with the `X5` box sends (captured 2026-12-24, left and right swapped against the others;
+     * opening the hood sends nothing).
      */
     fun parseRaiseDoors(arg1: Int, payload: ByteArray?): DoorState? {
         if (payload == null || payload.isEmpty()) return null
@@ -913,8 +925,16 @@ object TopwayCarState {
                 )
             }
             CAN_CMD_DFM_VEHICLE_INFO -> {
-                if (payload.size < 2 || (payload[0].toInt() and 0xFF) != 0x0E) return null
+                if (payload.size < 2) return null
                 val b1 = payload[1].toInt() and 0xFF
+                if (payload[0].toInt() == DFM_SUB_DOORS_X5) return DoorState(
+                    frontLeftOpen = (b1 and 0x40) != 0,
+                    frontRightOpen = (b1 and 0x80) != 0,
+                    rearLeftOpen = (b1 and 0x10) != 0,
+                    rearRightOpen = (b1 and 0x20) != 0,
+                    trunkOpen = (b1 and 0x08) != 0,
+                )
+                if ((payload[0].toInt() and 0xFF) != 0x0E) return null
                 DoorState(
                     frontLeftOpen = (b1 and 0x80) != 0,
                     frontRightOpen = (b1 and 0x40) != 0,
@@ -1428,7 +1448,7 @@ object TopwayCarState {
                     )
                 }
 
-                val parsedTelemetry = parseDfmTelemetry(arg1, payload, telemetryState)
+                val parsedTelemetry = parseDfmTelemetry(arg1, payload, telemetryState)?.let { withoutUnreported(it) }
                 if (parsedTelemetry != null) {
                     // Parsed on its own, so a frame that says "no value" does not renew the old one.
                     parseDfmTelemetry(arg1, payload)?.let { freshness.seen(it, uptimeMs) }
