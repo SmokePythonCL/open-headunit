@@ -160,11 +160,6 @@ class UsbLauncherListener(private val manager: UsbLauncherManager) : UsbReceiver
                 }
             } else {
                 val settings = App.provide(service).settings
-                if (UsbDeviceIdentityPolicy.isAppleCarPlayVendor(device.vendorId) && settings.enableCarPlay) {
-                    AppLog.i("Routing Apple USB device $deviceName to CarPlayService")
-                    com.andrerinas.openheadunit.carplay.CarPlayService.startUsb(service, device)
-                    return
-                }
                 val usbMode = UsbAccessoryMode(usbManager)
                 manager.launchAttempt(restart, Dispatchers.IO) {
                     if (usbMode.connectAndSwitch(device, settings.useLibusb)) {

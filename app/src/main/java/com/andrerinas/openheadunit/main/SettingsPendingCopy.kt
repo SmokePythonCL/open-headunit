@@ -133,8 +133,6 @@ class SettingsPendingCopy {
     var showVehicleOsd: Boolean? = null
     var sendVehicleTelemetry: Boolean? = null
     var galaSpeedVolume: Int? = null
-    var enableCarPlay: Boolean? = null
-    var carPlayWirelessEnabled: Boolean? = null
     var enableDfmVehicleSettings: Boolean? = null
     var hideExitButton: Boolean? = null
 
@@ -254,8 +252,6 @@ class SettingsPendingCopy {
         showVehicleOsd = settings.showVehicleOsd
         sendVehicleTelemetry = settings.sendVehicleTelemetry
         galaSpeedVolume = settings.galaSpeedVolume
-        enableCarPlay = settings.enableCarPlay
-        carPlayWirelessEnabled = settings.carPlayWirelessEnabled
         enableDfmVehicleSettings = settings.enableDfmVehicleSettings
         hideExitButton = settings.hideExitButton
     }
@@ -389,8 +385,6 @@ class SettingsPendingCopy {
         showVehicleOsd != settings.showVehicleOsd ||
         sendVehicleTelemetry != settings.sendVehicleTelemetry ||
         galaSpeedVolume != settings.galaSpeedVolume ||
-        enableCarPlay != settings.enableCarPlay ||
-        carPlayWirelessEnabled != settings.carPlayWirelessEnabled ||
         enableDfmVehicleSettings != settings.enableDfmVehicleSettings ||
         hideExitButton != settings.hideExitButton
 }

@@ -693,10 +693,6 @@ class HomeFragment : Fragment() {
         car.coolantTempC?.let { parts.add("${it}°C") }
         car.exteriorTempC?.let { parts.add("Ext ${it}°C") }
         if (doors.anyOpen) parts.add("Door Open")
-        if (appSettings.enableCarPlay) {
-            val proto = if (appSettings.lastConnectedProtocol == Settings.ProjectionProtocol.CARPLAY) "CarPlay" else "AA"
-            parts.add("Last: $proto")
-        }
         if (parts.isEmpty()) {
             telemetryView.visibility = View.GONE
         } else {
@@ -1954,8 +1950,6 @@ class HomeFragment : Fragment() {
             appendLine("Wi-Fi Direct (P2P): ${if (hasP2p) "Feature declared (Allwinner XRadio may report P2pNotSupportedState; Hotspot/Client STA recommended)" else "Not supported (use Hotspot / Client STA)"}")
             appendLine("Bluetooth: ${if (btEnabled) "Enabled ($btName)" else "Disabled"}")
             appendLine("AA Wi-Fi Mode: ${appSettings.wifiConnectionMode}")
-            appendLine("CarPlay Software Receiver: ${if (appSettings.enableCarPlay) (if (appSettings.carPlayWirelessEnabled) "USB + Wireless" else "USB only") else "Disabled"}")
-            appendLine("Last Connected Protocol: ${appSettings.lastConnectedProtocol}")
         }
         MaterialAlertDialogBuilder(ctx, R.style.DarkAlertDialog)
             .setTitle(R.string.wireless_diag_title)

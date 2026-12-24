@@ -184,8 +184,8 @@ class SettingsFragment : Fragment() {
         "darkModeSettings",
         // Automation
         "autoStartSettings", "autoConnectSettings", "enableCarLauncher", "enableVehicleFeatures", "showVehicleOsd",
-        // Vehicle & CarPlay
-        "enableCarPlay", "carPlayWirelessEnabled", "vehicleTelemetry", "enableDfmVehicleSettings", "vehicleSettings", "galaSpeedVolume",
+        // Vehicle
+        "vehicleTelemetry", "enableDfmVehicleSettings", "vehicleSettings", "galaSpeedVolume",
         // Navigation
         "gpsNavigation", "sendVehicleTelemetry",
         // Graphic
@@ -340,8 +340,6 @@ class SettingsFragment : Fragment() {
     private var pendingShowVehicleOsd by pending::showVehicleOsd
     private var pendingSendVehicleTelemetry by pending::sendVehicleTelemetry
     private var pendingGalaSpeedVolume by pending::galaSpeedVolume
-    private var pendingEnableCarPlay by pending::enableCarPlay
-    private var pendingCarPlayWirelessEnabled by pending::carPlayWirelessEnabled
     private var pendingEnableDfmVehicleSettings by pending::enableDfmVehicleSettings
     private var pendingHideExitButton by pending::hideExitButton
 
@@ -877,8 +875,6 @@ class SettingsFragment : Fragment() {
         pendingShowVehicleOsd?.let { if (it != settings.showVehicleOsd) settings.showVehicleOsd = it }
         pendingSendVehicleTelemetry?.let { if (it != settings.sendVehicleTelemetry) settings.sendVehicleTelemetry = it }
         pendingGalaSpeedVolume?.let { if (it != settings.galaSpeedVolume) settings.galaSpeedVolume = it }
-        pendingEnableCarPlay?.let { if (it != settings.enableCarPlay) settings.enableCarPlay = it }
-        pendingCarPlayWirelessEnabled?.let { if (it != settings.carPlayWirelessEnabled) settings.carPlayWirelessEnabled = it }
         pendingEnableDfmVehicleSettings?.let { if (it != settings.enableDfmVehicleSettings) settings.enableDfmVehicleSettings = it }
         pendingHideExitButton?.let { if (it != settings.hideExitButton) settings.hideExitButton = it }
 
@@ -3100,36 +3096,8 @@ class SettingsFragment : Fragment() {
             }
         ))
 
-        // --- Vehicle & Apple CarPlay ---
-        items.add(SettingItem.CategoryHeader("vehicleCarPlay", R.string.category_vehicle_carplay))
-
-        val carPlayEnabled = pendingEnableCarPlay ?: settings.enableCarPlay
-        items.add(SettingItem.ToggleSettingEntry(
-            stableId = "enableCarPlay",
-            nameResId = R.string.carplay_enable_title,
-            descriptionResId = R.string.carplay_enable_desc,
-            isChecked = carPlayEnabled,
-            searchKeywords = "apple carplay iphone usb wireless software receiver",
-            onCheckedChanged = { isChecked ->
-                pendingEnableCarPlay = isChecked
-                checkChanges()
-                updateSettingsList()
-            }
-        ))
-
-        if (carPlayEnabled) {
-            items.add(SettingItem.ToggleSettingEntry(
-                stableId = "carPlayWirelessEnabled",
-                nameResId = R.string.carplay_wireless_title,
-                descriptionResId = R.string.carplay_wireless_desc,
-                isChecked = pendingCarPlayWirelessEnabled ?: settings.carPlayWirelessEnabled,
-                searchKeywords = "carplay wireless bluetooth wifi hotspot bonjour",
-                onCheckedChanged = { isChecked ->
-                    pendingCarPlayWirelessEnabled = isChecked
-                    checkChanges()
-                }
-            ))
-        }
+        // --- Vehicle ---
+        items.add(SettingItem.CategoryHeader("vehicle", R.string.category_vehicle))
 
         items.add(SettingItem.SettingEntry(
             stableId = "vehicleTelemetry",

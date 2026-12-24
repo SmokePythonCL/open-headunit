@@ -2071,12 +2071,7 @@
     <string name="esp32_relay_settings_title">Bluetooth relay (ESP32)</string>
     <string name="esp32_relay_settings_summary">Bluetooth Relay settings for an ESP32 implementation.</string>
 
-    <!-- Vehicle Telemetry vs ECU/BCM Config & CarPlay -->
-    <string name="category_vehicle_carplay">Vehicle &amp; Apple CarPlay</string>
-    <string name="carplay_enable_title">Apple CarPlay Receiver (Software)</string>
-    <string name="carplay_enable_desc">Accept wired USB (0x05AC) and wireless CarPlay without a dongle.</string>
-    <string name="carplay_wireless_title">Wireless Apple CarPlay</string>
-    <string name="carplay_wireless_desc">Enable Bluetooth iAP2 + Wi-Fi discovery for iPhone.</string>
+    <!-- Vehicle Telemetry vs ECU/BCM Config -->
     <string name="vehicle_telemetry_title">Vehicle Information (Live Telemetry)</string>
     <string name="vehicle_telemetry_desc">Read-only live speed, RPM, battery, doors, lights, VIN, trips &amp; CANbus sniffer</string>
     <string name="vehicle_telemetry_bus_connected">CANbus /dev/tw: Connected</string>

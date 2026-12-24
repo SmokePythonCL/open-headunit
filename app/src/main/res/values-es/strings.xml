@@ -2116,11 +2116,6 @@
 
     <string name="device_specific_model_topway_dfm">Topway (Dongfeng / Raise CANbus)</string>
     <string name="device_specific_topway_unavailable">La interfaz MCU /dev/tw de Topway no está disponible en este dispositivo.</string>
-    <string name="category_vehicle_carplay">Vehículo y Apple CarPlay</string>
-    <string name="carplay_enable_title">Receptor Apple CarPlay (Software)</string>
-    <string name="carplay_enable_desc">Aceptar sesiones CarPlay por USB (0x05AC) e inalámbricas sin dongle externo</string>
-    <string name="carplay_wireless_title">Apple CarPlay Inalámbrico</string>
-    <string name="carplay_wireless_desc">Habilitar Bluetooth iAP2 + descubrimiento Wi-Fi/Bonjour para iPhone</string>
     <string name="vehicle_telemetry_title">Información del Vehículo (Telemetría en Vivo)</string>
     <string name="vehicle_telemetry_desc">Solo lectura: velocidad, RPM, batería, puertas, luces, VIN, viajes y sniffer CANbus</string>
     <string name="vehicle_telemetry_bus_connected">CANbus /dev/tw: Conectado</string>

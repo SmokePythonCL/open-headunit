@@ -85,4 +85,13 @@ class CarPlayHidInputTest {
         val bindings = mapOf(KeyEvent.KEYCODE_MEDIA_NEXT to (InputAction.Ignore as InputAction))
         assertNull(CarPlayHidInput.reportForKey(KeyEvent.KEYCODE_MEDIA_NEXT, true, bindings = bindings))
     }
+
+    @Test
+    fun `an unbound Topway wheel key sends what it does by default, a bound one its binding`() {
+        val next = com.andrerinas.openheadunit.input.TopwayKey.toKeyCode(0x05)
+        assertEquals(CarPlayHidInput.reportForKey(KeyEvent.KEYCODE_MEDIA_NEXT, true), CarPlayHidInput.reportForKey(next, true))
+        val bound = mapOf(next to com.andrerinas.openheadunit.input.InputAction.AaKey(KeyEvent.KEYCODE_CALL))
+        assertEquals(CarPlayHidInput.reportForKey(KeyEvent.KEYCODE_CALL, true),
+            CarPlayHidInput.reportForKey(next, true, bindings = bound))
+    }
 }

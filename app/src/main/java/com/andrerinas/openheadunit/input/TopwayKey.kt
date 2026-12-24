@@ -101,13 +101,9 @@ object TopwayKey {
         return DEFAULTS[topwayCode] ?: virtual
     }
 
-    /** The key the local CarPlay session takes for [sendCode], or null when it takes none. */
-    fun carPlayCode(sendCode: Int): Int? = when (sendCode) {
-        KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
-        KeyEvent.KEYCODE_CALL, KeyEvent.KEYCODE_ENDCALL, KeyEvent.KEYCODE_VOICE_ASSIST -> sendCode
-        KeyEvent.KEYCODE_SEARCH -> KeyEvent.KEYCODE_VOICE_ASSIST
-        else -> null
-    }
+    /** [sendCode] for a virtual key of these units. Any other key code comes back as it is. */
+    fun resolveVirtual(keyCode: Int, bindings: Map<Int, InputAction>): Int =
+        topwayCodeOf(keyCode)?.let { sendCode(it, bindings) } ?: keyCode
 
     /** Moves bindings learned under the old base to [VIRTUAL_BASE]. One already made there wins. */
     fun moveOldBindings(bindings: Map<Int, InputAction>): Map<Int, InputAction> {

@@ -107,9 +107,11 @@ class TopwayKeyTest {
     }
 
     @Test
-    fun `CarPlay takes media, call and voice keys only`() {
-        assertEquals(KeyEvent.KEYCODE_CALL, TopwayKey.carPlayCode(TopwayKey.sendCode(0x18, emptyMap())))
-        assertEquals(KeyEvent.KEYCODE_VOICE_ASSIST, TopwayKey.carPlayCode(TopwayKey.sendCode(0x5A, emptyMap())))
-        assertNull(TopwayKey.carPlayCode(TopwayKey.toKeyCode(0x12)))
+    fun `a virtual key resolves to its default, and other codes stay`() {
+        val phone = TopwayKey.toKeyCode(0x18)
+        assertEquals(KeyEvent.KEYCODE_CALL, TopwayKey.resolveVirtual(phone, emptyMap()))
+        assertEquals(phone, TopwayKey.resolveVirtual(phone, mapOf(phone to InputAction.Ignore)))
+        assertEquals(KeyEvent.KEYCODE_MEDIA_NEXT, TopwayKey.resolveVirtual(KeyEvent.KEYCODE_MEDIA_NEXT, emptyMap()))
     }
+
 }

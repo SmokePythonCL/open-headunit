@@ -5,6 +5,7 @@ import com.andrerinas.openheadunit.input.InputAction
 import com.andrerinas.openheadunit.input.KeyBindingPolicy
 import com.andrerinas.openheadunit.input.MediaKeyRoutingPolicy
 import com.andrerinas.openheadunit.input.ProjectionKeyPolicy
+import com.andrerinas.openheadunit.input.TopwayKey
 
 /**
  * Maps Android hardware / steering-wheel key events to the CarPlay HID reports declared in [HidDevices]:
@@ -37,9 +38,11 @@ object CarPlayHidInput {
         bindings: Map<Int, InputAction> = emptyMap(),
     ): Report? {
         // A wheel key bound in Keymap goes on as its bound key; an Ignore or a local action sends nothing.
-        val keyCode = when (val bound = KeyBindingPolicy.resolve(bindings, physicalKey, isDown)) {
+        // Topway keys come as virtual codes, whose default only the key map knows.
+        val sentKey = TopwayKey.resolveVirtual(physicalKey, bindings)
+        val keyCode = when (val bound = KeyBindingPolicy.resolve(bindings, sentKey, isDown)) {
             is KeyBindingPolicy.Resolution.SendToAa -> bound.logicalCode
-            KeyBindingPolicy.Resolution.Unbound -> physicalKey
+            KeyBindingPolicy.Resolution.Unbound -> sentKey
             else -> return null
         }
         if (ProjectionKeyPolicy.isMediaKey(keyCode) &&

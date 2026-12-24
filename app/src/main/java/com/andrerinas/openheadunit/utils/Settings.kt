@@ -3651,28 +3651,6 @@ class Settings(private val context: Context) {
         get() = prefs.getBoolean("external-bt-zj-socket-transport", false)
         set(value) = prefs.edit().putBoolean("external-bt-zj-socket-transport", value).apply()
 
-    enum class ProjectionProtocol {
-        ANDROID_AUTO,
-        CARPLAY;
-
-        companion object {
-            fun fromString(raw: String?): ProjectionProtocol =
-                entries.firstOrNull { it.name == raw } ?: ANDROID_AUTO
-        }
-    }
-
-    var lastConnectedProtocol: ProjectionProtocol
-        get() = ProjectionProtocol.fromString(prefs.getString("last-connected-projection-protocol", null))
-        set(value) = prefs.edit().putString("last-connected-projection-protocol", value.name).apply()
-
-    var enableCarPlay: Boolean
-        get() = prefs.getBoolean("enable-carplay", true)
-        set(value) = prefs.edit().putBoolean("enable-carplay", value).apply()
-
-    var carPlayWirelessEnabled: Boolean
-        get() = prefs.getBoolean("carplay-wireless-enabled", true)
-        set(value) = prefs.edit().putBoolean("carplay-wireless-enabled", value).apply()
-
     var maintenanceOilIntervalKm: Int
         get() = prefs.getInt("maintenance-oil-interval-km", 10000)
         set(value) = prefs.edit().putInt("maintenance-oil-interval-km", value).apply()

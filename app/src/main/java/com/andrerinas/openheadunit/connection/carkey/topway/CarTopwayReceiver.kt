@@ -7,7 +7,7 @@ import android.os.Message
 import android.os.SystemClock
 import android.view.KeyEvent
 import com.andrerinas.openheadunit.App
-import com.andrerinas.openheadunit.carplay.CarPlayService
+import com.andrerinas.openheadunit.aap.AapService
 import com.andrerinas.openheadunit.connection.carkey.CarKeyReceiver
 import com.andrerinas.openheadunit.input.TopwayKey
 import com.andrerinas.openheadunit.input.TopwayPressTracker
@@ -17,8 +17,8 @@ import java.io.File
 
 /**
  * Wheel and panel keys on Topway / XYAUTO units, from `android.tw.john.TWUtil` on `/dev/tw`.
- * Registered only where both exist. A listener takes nothing from the firmware, and a local CarPlay
- * session needs the wheel without an Android Auto one, so it is not session-scoped.
+ * Registered only where both exist. A listener takes nothing from the firmware, so it is not
+ * session-scoped.
  *
  * Next, Prev, Mode and Mute carry a second action on a long press; see [TopwayPressTracker].
  */
@@ -140,8 +140,8 @@ class CarTopwayReceiver : CarKeyReceiver {
             "topway_code" to "0x%02X (%s)".format(code, TopwayKey.nameOf(code)), "press_type" to "long")
         val send = TopwayPressTracker.longPressCode(code)
         when {
-            send == KeyEvent.KEYCODE_VOICE_ASSIST && CarPlayService.isActive ->
-                CarPlayService.sendSteeringWheelKey(send)
+            send == KeyEvent.KEYCODE_VOICE_ASSIST && isCarPlayLive() ->
+                handleClick(context, send, send, ROUTE) // its screen takes keys from the key broadcast
             send == KeyEvent.KEYCODE_VOICE_ASSIST -> toggleVoiceAssistant(context)
             else -> handleClick(context, virtual, send, ROUTE)
         }
@@ -155,14 +155,14 @@ class CarTopwayReceiver : CarKeyReceiver {
             .format(name, code, detail, virtual, send))
         showRawKey(context, "Topway.TWUtil", virtual,
             "topway_code" to "0x%02X (%s)".format(code, name), "press" to detail)
-        val carPlayKey = TopwayKey.carPlayCode(send)
-        if (carPlayKey != null && CarPlayService.isActive) {
-            CarPlayService.sendSteeringWheelKey(carPlayKey)
-            return
-        }
         if (callKeys?.onPress(code, synthetic, ROUTE) == true) return
         // No press identity: the firmware may also inject this key as a key event, and the copy must merge.
         handleClick(context, virtual, send, ROUTE)
+    }
+
+    private fun isCarPlayLive(): Boolean {
+        val service = AapService.instance ?: return false
+        return service.carPlayNativeManagerIfMade?.isLive == true || service.carPlayWirelessManagerIfMade?.isLive == true
     }
 
     private companion object {

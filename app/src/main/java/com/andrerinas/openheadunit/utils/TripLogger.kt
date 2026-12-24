@@ -181,7 +181,11 @@ object TripLogger {
                 context.contentResolver.openOutputStream(uri)?.use { it.write(csvContent.toByteArray()) }
                 "Documents/OpenHeadunit/$fileName"
             } else {
-                val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+                val docs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+                } else {
+                    File(Environment.getExternalStorageDirectory(), "Documents")
+                }
                 val targetDir = File(docs, "OpenHeadunit").apply { mkdirs() }
                 val outFile = File(targetDir, fileName)
                 outFile.writeText(csvContent)

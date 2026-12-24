@@ -1,5 +1,6 @@
 package com.andrerinas.openheadunit.input
 
+import android.annotation.SuppressLint
 import android.view.KeyEvent
 
 /**
@@ -63,6 +64,7 @@ class TopwayPressTracker {
         const val QUIET_MS = 380L
         const val LONG_PRESS_MS = 600L
 
+        @SuppressLint("InlinedApi") // only the number is used, and it is compiled in
         private val LONG_PRESS_CODES = mapOf(
             0x05 to KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
             0x06 to KeyEvent.KEYCODE_MEDIA_REWIND,

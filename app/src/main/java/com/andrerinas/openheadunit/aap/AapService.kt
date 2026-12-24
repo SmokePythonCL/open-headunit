@@ -2027,12 +2027,6 @@ class AapService : Service() {
 
     private fun onConnected() {
         usbLauncherManager.setSwitchingToProjection(false)
-        App.provide(this).settings.let { s ->
-            if (s.lastConnectedProtocol != Settings.ProjectionProtocol.ANDROID_AUTO) {
-                s.lastConnectedProtocol = Settings.ProjectionProtocol.ANDROID_AUTO
-                s.commit()
-            }
-        }
         updateNotification()
         // apply_hfp: projection TCP is up — ESP32 relay must release HFP and stop wake retries.
         // Only when AA came up over the board (not USB / Headunit Server with a saved board).

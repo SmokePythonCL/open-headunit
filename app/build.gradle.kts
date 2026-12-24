@@ -94,7 +94,7 @@ android {
         // changed to Open Headunit. The code package and namespace stay openheadunit, so the
         // applicationId deliberately differs from the namespace, like com.google.talk for Hangouts.
         applicationId = "com.andrerinas.headunitrevived"
-        minSdk = 21
+        minSdk = 16
         targetSdk = 36
         versionCode = 133
         versionName = "4.2.2"
@@ -298,7 +298,6 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.16")
 
     implementation(project(":contract"))
-    implementation(project(":carplay"))
 
     // Multidex
     implementation("androidx.multidex:multidex:2.0.1")

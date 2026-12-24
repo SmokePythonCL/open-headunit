@@ -213,7 +213,7 @@ class QuickSettingsFragment : DialogFragment() {
         ))
 
         if (settings.enableVehicleFeatures) {
-            items.add(SettingItem.CategoryHeader("vehicleQuick", R.string.category_vehicle_carplay))
+            items.add(SettingItem.CategoryHeader("vehicleQuick", R.string.category_vehicle))
 
             val carState = com.andrerinas.openheadunit.utils.TopwayCarState.telemetryState
             val summary = buildString {

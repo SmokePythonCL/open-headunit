@@ -301,20 +301,6 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </service>
-
-        <service
-            android:name="com.andrerinas.openheadunit.carplay.CarPlayService"
-            android:exported="false"
-            android:foregroundServiceType="connectedDevice|mediaPlayback|microphone"
-            android:stopWithTask="false" />
-
-        <activity
-            android:name="com.andrerinas.openheadunit.carplay.CarPlayProjectionActivity"
-            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:exported="false"
-            android:hardwareAccelerated="true"
-            android:launchMode="singleTask"
-            android:theme="@style/AppTheme" />
         <service android:name=".location.GpsLocationService" />
         <service
             android:name=".main.FloatingButtonService"
