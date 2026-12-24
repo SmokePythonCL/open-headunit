@@ -4,7 +4,7 @@ import com.andrerinas.openheadunit.utils.TopwayCarState
 
 /**
  * Suspends projection video via [ProjectionVideoControl] while a Topway / Dongfeng CANbus unit
- * reports reverse gear (`0x7D sub=0x05` bit 1), preventing projection layers from covering the
+ * reports reverse gear (`0x7D sub=0x06` bit 1), preventing projection layers from covering the
  * OEM reverse/360 camera overlay.
  */
 internal class TopwayReverseCameraHack(

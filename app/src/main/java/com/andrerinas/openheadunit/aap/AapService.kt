@@ -83,12 +83,9 @@ import com.andrerinas.openheadunit.utils.DisplayTargets
 import com.andrerinas.openheadunit.utils.DummyVpnPolicy
 import com.andrerinas.openheadunit.utils.ToastUtils
 import com.andrerinas.openheadunit.utils.TopwayCarState
-import com.andrerinas.openheadunit.aap.protocol.messages.CarSpeedEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.FuelLevelEvent
-import com.andrerinas.openheadunit.aap.protocol.messages.GearEvent
+import com.andrerinas.openheadunit.aap.protocol.messages.TopwaySensorEvents
 import com.andrerinas.openheadunit.aap.protocol.messages.NightModeEvent
-import com.andrerinas.openheadunit.aap.protocol.messages.ParkingBrakeEvent
-import com.andrerinas.openheadunit.aap.protocol.messages.RpmEvent
 import com.andrerinas.openheadunit.aap.protocol.proto.MediaPlayback
 import com.andrerinas.openheadunit.decoder.audio.MicRecorder
 import com.andrerinas.openheadunit.contract.KeyIntent
@@ -954,36 +951,19 @@ class AapService : Service() {
         val prev = if (force) null else lastSentTelemetry
         lastSentTelemetry = telemetry
 
-        val effectiveSpeedE3 = if (appSettings.fakeSpeed) 500 else (telemetry.speedMetersPerSecE3 ?: 0)
-        val prevSpeedE3 = if (appSettings.fakeSpeed) 500 else (prev?.speedMetersPerSecE3 ?: 0)
-        if (prev == null || effectiveSpeedE3 != prevSpeedE3) {
-            commManager.send(CarSpeedEvent(effectiveSpeedE3))
-        }
-
-        val rpm = telemetry.rpm ?: 0
-        if (prev == null || rpm != (prev.rpm ?: 0)) {
-            commManager.send(RpmEvent(rpm))
-        }
-
-        val handbrake = if (appSettings.fakeSpeed) true else (telemetry.handbrakeEngaged ?: true)
-        val prevHandbrake = if (appSettings.fakeSpeed) true else (prev?.handbrakeEngaged ?: true)
-        if (prev == null || handbrake != prevHandbrake) {
-            commManager.send(ParkingBrakeEvent(handbrake))
-        }
-
-        val gearEvent = GearEvent.fromReverseAndHandbrake(
-            reverseGear = telemetry.reverseGear == true,
-            handbrakeEngaged = telemetry.handbrakeEngaged
-        )
-        val prevGear = prev?.let {
-            GearEvent.fromReverseAndHandbrake(
-                reverseGear = it.reverseGear == true,
-                handbrakeEngaged = it.handbrakeEngaged
-            ).gear
-        }
-        if (prevGear == null || gearEvent.gear != prevGear) {
-            commManager.send(gearEvent)
-        }
+        val fakeSpeed = appSettings.fakeSpeed
+        TopwaySensorEvents.speed(telemetry, fakeSpeed)
+            ?.takeIf { event -> event.speedMetersPerSecE3 != prev?.let { TopwaySensorEvents.speed(it, fakeSpeed) }?.speedMetersPerSecE3 }
+            ?.let { commManager.send(it) }
+        TopwaySensorEvents.rpm(telemetry)
+            ?.takeIf { it.rpm != prev?.rpm }
+            ?.let { commManager.send(it) }
+        TopwaySensorEvents.parkingBrake(telemetry, fakeSpeed)
+            ?.takeIf { event -> event.isEngaged != prev?.let { TopwaySensorEvents.parkingBrake(it, fakeSpeed) }?.isEngaged }
+            ?.let { commManager.send(it) }
+        TopwaySensorEvents.gear(telemetry)
+            ?.takeIf { event -> event.gear != prev?.let { TopwaySensorEvents.gear(it) }?.gear }
+            ?.let { commManager.send(it) }
 
         val rangeKm = telemetry.rangeKm
         if (rangeKm != null && (prev == null || rangeKm != prev.rangeKm)) {

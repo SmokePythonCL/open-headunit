@@ -110,6 +110,10 @@ class VehicleTelemetryFragment : Fragment() {
             }
         }
 
+        view.findViewById<MaterialButton>(R.id.btn_guided_capture).setOnClickListener {
+            findNavController().navigate(R.id.action_vehicleTelemetryFragment_to_canCaptureFragment)
+        }
+
         updateSnifferButton()
         renderAll()
     }

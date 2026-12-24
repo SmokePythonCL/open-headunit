@@ -312,6 +312,38 @@ object TopwayCarState {
     private var twHandler: Handler? = null
     private var broadcastRegistered = false
 
+    private val freshness = TopwayTelemetryFreshness()
+    private var expiryScheduled = false
+
+    /** Sees every CANbus frame (uptime, command, payload) on the main thread. */
+    @Volatile
+    internal var frameTap: ((uptimeMs: Long, arg1: Int, payload: ByteArray) -> Unit)? = null
+
+    /** Not the wall clock: a unit without a battery-backed clock jumps years when it syncs. */
+    internal fun monotonicMs(): Long = System.nanoTime() / 1_000_000L
+
+    /** Drops the readings whose frame stopped coming. Runs on the main thread, like the frames. */
+    internal fun expireStaleTelemetry(uptimeMs: Long = monotonicMs()) {
+        val expired = freshness.expire(telemetryState, uptimeMs)
+        if (expired != telemetryState) {
+            AppLog.i("TopwayCarState: vehicle readings expired, their frames stopped")
+            updateTelemetryAndAcc(expired, forceAccDispatch = false)
+        }
+    }
+
+    private fun scheduleExpiry() {
+        val handler = twHandler ?: return
+        if (expiryScheduled) return
+        expiryScheduled = true
+        handler.postDelayed({
+            expiryScheduled = false
+            expireStaleTelemetry()
+            if (freshness.isTracking) scheduleExpiry()
+        }, EXPIRY_CHECK_MS)
+    }
+
+    private const val EXPIRY_CHECK_MS = 1_000L
+
     /** Maximum time window (ms) for a brief OFF->ON transition when rotating stalk from `Auto` through `Off` to `bajas`. */
     const val STALK_QUICK_OFF_ON_WINDOW_MS = 2500L
 
@@ -1319,6 +1351,7 @@ object TopwayCarState {
         arg2: Int,
         obj: Any? = null,
         nowMs: Long = System.currentTimeMillis(),
+        uptimeMs: Long = monotonicMs(),
     ) {
         when (what) {
             WHAT_CANBOX_MODEL -> {
@@ -1355,6 +1388,7 @@ object TopwayCarState {
                 lastCanFrameMs = nowMs
                 lastCanArg1 = arg1
                 if (payload != null) {
+                    frameTap?.invoke(uptimeMs, arg1, payload)
                     val hex = payload.joinToString(" ") { "%02X".format(it) }
                     lastCanPayloadHex = hex
                     if (snifferEnabled) {
@@ -1396,6 +1430,9 @@ object TopwayCarState {
 
                 val parsedTelemetry = parseDfmTelemetry(arg1, payload, telemetryState)
                 if (parsedTelemetry != null) {
+                    // Parsed on its own, so a frame that says "no value" does not renew the old one.
+                    parseDfmTelemetry(arg1, payload)?.let { freshness.seen(it, uptimeMs) }
+                    scheduleExpiry()
                     updateTelemetryAndAcc(parsedTelemetry, forceAccDispatch = false, nowMs = nowMs)
                 }
 
@@ -1613,6 +1650,8 @@ object TopwayCarState {
     }
 
     internal fun resetForTests() {
+        freshness.reset()
+        frameTap = null
         synchronized(this) {
             headlightNight = null
             isManualHeadlightOn = false

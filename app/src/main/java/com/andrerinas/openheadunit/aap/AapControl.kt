@@ -7,12 +7,10 @@ import com.andrerinas.openheadunit.aap.protocol.Channel
 import com.andrerinas.openheadunit.aap.protocol.messages.CarSpeedEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.DrivingStatusEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.FuelLevelEvent
-import com.andrerinas.openheadunit.aap.protocol.messages.GearEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.LocationSourceAnnouncementPolicy
 import com.andrerinas.openheadunit.aap.protocol.messages.LocationUpdateEvent
-import com.andrerinas.openheadunit.aap.protocol.messages.ParkingBrakeEvent
-import com.andrerinas.openheadunit.aap.protocol.messages.RpmEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.ServiceDiscoveryResponse
+import com.andrerinas.openheadunit.aap.protocol.messages.TopwaySensorEvents
 import com.andrerinas.openheadunit.aap.protocol.messages.VideoFocusEvent
 import com.andrerinas.openheadunit.aap.protocol.proto.Common
 import com.andrerinas.openheadunit.aap.protocol.proto.Control
@@ -428,25 +426,14 @@ internal class AapControlSensor(
         if (settings.enableVehicleFeatures && settings.sendVehicleTelemetry && TopwayCarState.isSupported) {
             val telemetry = TopwayCarState.telemetryState
             when (request.type) {
-                Sensors.SensorType.CAR_SPEED -> {
-                    val speedE3 = if (settings.fakeSpeed) 500 else (telemetry.speedMetersPerSecE3 ?: 0)
-                    aapTransport.send(CarSpeedEvent(speedE3))
-                }
-                Sensors.SensorType.RPM -> {
-                    telemetry.rpm?.let { aapTransport.send(RpmEvent(it)) }
-                }
-                Sensors.SensorType.PARKING_BRAKE -> {
-                    val engaged = if (settings.fakeSpeed) true else (telemetry.handbrakeEngaged ?: true)
-                    aapTransport.send(ParkingBrakeEvent(engaged))
-                }
-                Sensors.SensorType.GEAR -> {
-                    aapTransport.send(
-                        GearEvent.fromReverseAndHandbrake(
-                            reverseGear = telemetry.reverseGear ?: false,
-                            handbrakeEngaged = telemetry.handbrakeEngaged,
-                        )
-                    )
-                }
+                Sensors.SensorType.CAR_SPEED ->
+                    TopwaySensorEvents.speed(telemetry, settings.fakeSpeed)?.let { aapTransport.send(it) }
+                Sensors.SensorType.RPM ->
+                    TopwaySensorEvents.rpm(telemetry)?.let { aapTransport.send(it) }
+                Sensors.SensorType.PARKING_BRAKE ->
+                    TopwaySensorEvents.parkingBrake(telemetry, settings.fakeSpeed)?.let { aapTransport.send(it) }
+                Sensors.SensorType.GEAR ->
+                    TopwaySensorEvents.gear(telemetry)?.let { aapTransport.send(it) }
                 Sensors.SensorType.FUEL_LEVEL -> {
                     telemetry.rangeKm?.let { aapTransport.send(FuelLevelEvent(it)) }
                 }

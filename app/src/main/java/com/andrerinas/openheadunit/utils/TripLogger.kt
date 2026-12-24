@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,9 +52,8 @@ object TripLogger {
 
     @Synchronized
     fun onTelemetrySample(telemetry: TopwayCarState.VehicleTelemetryState, nowMs: Long = System.currentTimeMillis()) {
-        if (telemetry.accOn == false && activeStartMs > 0L) {
-            return
-        }
+        // Readings still change after the key is out, and would open a trip that lasts all night.
+        if (telemetry.accOn == false) return
         if (activeStartMs == 0L) {
             activeStartMs = nowMs
             activeStartOdo = telemetry.odometerKm
@@ -166,7 +166,16 @@ object TripLogger {
         File(dir, "history.json").writeText(arr.toString())
     }
 
-    fun exportCsvToDocuments(context: Context, fileNamePrefix: String, csvContent: String): String? {
+    fun exportCsvToDocuments(context: Context, fileNamePrefix: String, csvContent: String): String? =
+        exportToDocuments(context, fileNamePrefix) { it.write(csvContent.toByteArray()) }
+
+    /** Streams [source], which can be too large to hold in memory. */
+    fun exportFileToDocuments(context: Context, fileNamePrefix: String, source: File): String? =
+        runCatching {
+            exportToDocuments(context, fileNamePrefix) { out -> source.inputStream().use { it.copyTo(out) } }
+        }.getOrNull()
+
+    private fun exportToDocuments(context: Context, fileNamePrefix: String, write: (OutputStream) -> Unit): String? {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "${fileNamePrefix}_$stamp.csv"
         return runCatching {
@@ -178,7 +187,7 @@ object TripLogger {
                 }
                 val uri = context.contentResolver.insert(MediaStore.Files.getContentUri("external"), values)
                     ?: return null
-                context.contentResolver.openOutputStream(uri)?.use { it.write(csvContent.toByteArray()) }
+                context.contentResolver.openOutputStream(uri)?.use(write)
                 "Documents/OpenHeadunit/$fileName"
             } else {
                 val docs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
@@ -188,12 +197,12 @@ object TripLogger {
                 }
                 val targetDir = File(docs, "OpenHeadunit").apply { mkdirs() }
                 val outFile = File(targetDir, fileName)
-                outFile.writeText(csvContent)
+                outFile.outputStream().use(write)
                 outFile.absolutePath
             }
         }.getOrElse {
             val privateFile = File(File(context.filesDir, "exports").apply { mkdirs() }, fileName)
-            privateFile.writeText(csvContent)
+            privateFile.outputStream().use(write)
             privateFile.absolutePath
         }
     }
