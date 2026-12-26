@@ -259,6 +259,12 @@ class CommManager(
     /** Whether the keymap screen is learning a key. Null in tests that build no AppComponent. */
     var keyLearning: (() -> Boolean)? = null
 
+    /** Whether closing the app would take away something in use. Null in tests that build no AppComponent. */
+    var appInUse: (() -> Boolean)? = null
+
+    /** The dropped link whose wait may still close the app. */
+    @Volatile private var closeOwedBy: ConnectionState.Disconnected? = null
+
     /** A CarPlay box session: it takes the keys while it is live and no Android Auto transport runs. */
     interface BoxKeyTarget {
         val isLive: Boolean
@@ -1404,27 +1410,10 @@ class CommManager(
         // Publish cleanup before state: a reconnect observer must be able to await this job.
         _disconnectJob = _scope.launch { doDisconnect(sendByeBye = false) }
         source.retirePresentation()
-        _connectionState.value = ConnectionState.Disconnected(isClean, isUserExit = wasUserExit, wasLoopbackSession = isLoopbackSession, hadPhysicalConnection = physicalConnectionReached, settingsRetryOwner = save, endedAttempt = connectionAttempt,
+        val ended = ConnectionState.Disconnected(isClean, isUserExit = wasUserExit, wasLoopbackSession = isLoopbackSession, hadPhysicalConnection = physicalConnectionReached, settingsRetryOwner = save, endedAttempt = connectionAttempt,
             reachedSsl = endedSsl, endedBy = EndCausePolicy.ofTransportQuit(isClean, wasUserExit), transport = endedType)
-        if (settings.killOnDisconnect) {
-            context.sendBroadcast(android.content.Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
-                setPackage(context.packageName)
-            })
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                // Stop the foreground service first to remove the notification
-                val stopIntent = android.content.Intent(context, com.andrerinas.openheadunit.aap.AapService::class.java).apply {
-                    action = com.andrerinas.openheadunit.aap.AapService.ACTION_STOP_SERVICE
-                }
-                com.andrerinas.openheadunit.aap.AapService.killProcessOnDestroy = true
-                com.andrerinas.openheadunit.aap.AapService.destroyIsUserStop = wasUserExit
-                context.stopService(stopIntent)
-                // Finish all tasks (API 21+)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                    activityManager.appTasks.forEach { it.finishAndRemoveTask() }
-                }
-            }, 500)
-        }
+        _connectionState.value = ended
+        closeAppAfter(ended)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1867,7 +1856,7 @@ class CommManager(
         }
         _disconnectJob = _scope.launch { doDisconnect(sendByeBye, byeByeReason, reason) }
         _transport?.retirePresentation()
-        _connectionState.value = ConnectionState.Disconnected(
+        val ended = ConnectionState.Disconnected(
             isUserExit = isUserExit, reason = reason,
             settingsRetryOwner = save,
             wasLoopbackSession = isLoopbackSession,
@@ -1878,25 +1867,63 @@ class CommManager(
             endedAttempt = connectionAttempt,
             reachedSsl = endedSsl, endedBy = EndCausePolicy.ofDisconnect(isUserExit, endedBy), transport = endedType,
         )
-        if (settings.killOnDisconnect && honorKillOnDisconnect) {
-            context.sendBroadcast(android.content.Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
-                setPackage(context.packageName)
-            })
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                // Stop the foreground service first to remove the notification
-                val stopIntent = android.content.Intent(context, com.andrerinas.openheadunit.aap.AapService::class.java).apply {
-                    action = com.andrerinas.openheadunit.aap.AapService.ACTION_STOP_SERVICE
-                }
-                com.andrerinas.openheadunit.aap.AapService.killProcessOnDestroy = true
-                com.andrerinas.openheadunit.aap.AapService.destroyIsUserStop = isUserExit
-                context.stopService(stopIntent)
-                // Finish all tasks (API 21+)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                    activityManager.appTasks.forEach { it.finishAndRemoveTask() }
-                }
-            }, 500)
+        _connectionState.value = ended
+        if (honorKillOnDisconnect) closeAppAfter(ended)
+    }
+
+    /** "Close app on disconnect", as [CloseOnDisconnectPolicy] reads this end. */
+    private fun closeAppAfter(ended: ConnectionState.Disconnected) {
+        val action = CloseOnDisconnectPolicy.decide(settings.killOnDisconnect, hadSession = ended.reachedSsl,
+            isUserExit = ended.isUserExit, isClean = ended.isClean, appInUse = appInUse?.invoke() == true)
+        when (action) {
+            CloseOnDisconnectPolicy.Action.KEEP_OPEN -> Unit
+            CloseOnDisconnectPolicy.Action.CLOSE -> closeApp(ended)
+            CloseOnDisconnectPolicy.Action.WAIT_FOR_LINK -> {
+                AppLog.i("CommManager: the link dropped; closing the app in ${CloseOnDisconnectPolicy.WAIT_MS / 1000}s unless it comes back")
+                closeOwedBy = ended
+                closeUnlessBack(ended, CloseOnDisconnectPolicy.WAIT_MS)
+            }
         }
+    }
+
+    private fun closeUnlessBack(ended: ConnectionState.Disconnected, delayMs: Long) {
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            // A later drop runs its own wait.
+            if (closeOwedBy === ended) {
+                val state = _connectionState.value
+                val next = CloseOnDisconnectPolicy.afterWait(
+                    sessionLive = state is ConnectionState.HandshakeComplete || state is ConnectionState.TransportStarted,
+                    connecting = state !is ConnectionState.Disconnected && state !is ConnectionState.Error)
+                if (next == CloseOnDisconnectPolicy.AfterWait.STILL_TRYING) {
+                    closeUnlessBack(ended, CloseOnDisconnectPolicy.RECHECK_MS)
+                } else {
+                    closeOwedBy = null
+                    // Asked again: the setting or the screen can have changed during the wait.
+                    if (next == CloseOnDisconnectPolicy.AfterWait.CLOSE && settings.killOnDisconnect && appInUse?.invoke() != true) closeApp(ended)
+                }
+            }
+        }, delayMs)
+    }
+
+    private fun closeApp(ended: ConnectionState.Disconnected) {
+        AppLog.i("CommManager: closing the app after the session (userExit=${ended.isUserExit}, clean=${ended.isClean})")
+        context.sendBroadcast(android.content.Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
+            setPackage(context.packageName)
+        })
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            // Stop the foreground service first to remove the notification
+            val stopIntent = android.content.Intent(context, com.andrerinas.openheadunit.aap.AapService::class.java).apply {
+                action = com.andrerinas.openheadunit.aap.AapService.ACTION_STOP_SERVICE
+            }
+            com.andrerinas.openheadunit.aap.AapService.killProcessOnDestroy = true
+            com.andrerinas.openheadunit.aap.AapService.destroyIsUserStop = ended.isUserExit
+            context.stopService(stopIntent)
+            // Finish all tasks (API 21+)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                activityManager.appTasks.forEach { it.finishAndRemoveTask() }
+            }
+        }, 500)
     }
 
     /**

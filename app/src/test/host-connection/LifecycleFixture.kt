@@ -103,7 +103,12 @@ private class ConnectionFixture(val settings: Settings = Settings()) {
     }
     // PRODUCTION ADVANCE
     // PRODUCTION APPLY
+    var appInUse: (() -> Boolean)? = null
+    private var closeOwedBy: ConnectionState.Disconnected? = null
     // PRODUCTION DISCONNECT
+    // PRODUCTION CLOSE_AFTER
+    // PRODUCTION CLOSE_UNLESS_BACK
+    // PRODUCTION CLOSE_APP
     // PRODUCTION CANCEL_SETTINGS
     // PRODUCTION REACHED_SSL
     // PRODUCTION QUIT
@@ -392,29 +397,54 @@ internal fun audioLifecycleBoundaryRegression() {
     } finally { before.close(); Handler.reset() }
     println("PASS settings saved before construction are captured by the next transport")
 
-    for (honor in listOf(false, true)) {
-        com.andrerinas.openheadunit.aap.AapService.killProcessOnDestroy = false
-        val closing = ConnectionFixture(Settings().apply { killOnDisconnect = true })
+    val service = com.andrerinas.openheadunit.aap.AapService
+    fun runDelayed() { while (Handler.delayed.isNotEmpty()) Handler.delayed.poll().run() }
+    fun closing(session: Boolean = true, check: (ConnectionFixture) -> Unit) {
+        service.killProcessOnDestroy = false
+        val fixture = ConnectionFixture(Settings().apply { killOnDisconnect = true })
         try {
-            closing.publish(); val oldQuit = closing.quitCallback()
-            closing.disconnect(isUserExit = false, honorKillOnDisconnect = honor)
-            check(closing.lateHandshake() == false)
-            oldQuit(false); oldQuit(false)
-            check(closing.context.broadcasts.size == if (honor) 1 else 0)
-            check(Handler.delayed.size == if (honor) 1 else 0)
-            while (Handler.delayed.isNotEmpty()) Handler.delayed.poll().run()
-            check(com.andrerinas.openheadunit.aap.AapService.killProcessOnDestroy == honor)
-            closing.nextConnection(); closing.publish(); val fresh = closing.audio
-            oldQuit(false)
-            check(!closing.disconnected && closing.audio === fresh)
-            check(closing.context.broadcasts.size == if (honor) 1 else 0)
-        } finally { closing.close(); Handler.reset() }
+            fixture.publish()
+            if (session) check(fixture.lateHandshake() == true)
+            check(fixture)
+        } finally { fixture.close(); Handler.reset() }
     }
-    val natural = ConnectionFixture(Settings().apply { killOnDisconnect = true })
-    try {
-        natural.publish(); val quit = natural.quitCallback(); quit(false); quit(false)
-        check(natural.disconnected && natural.context.broadcasts.size == 1 && Handler.delayed.size == 1)
-    } finally { natural.close(); Handler.reset() }
-    com.andrerinas.openheadunit.aap.AapService.killProcessOnDestroy = false
+    for (honor in listOf(false, true)) closing {
+        val oldQuit = it.quitCallback()
+        it.disconnect(isUserExit = false, honorKillOnDisconnect = honor)
+        check(it.lateHandshake() == false)
+        oldQuit(false); oldQuit(false)
+        check(it.context.broadcasts.isEmpty()) { "a dropped link closed the app at once" }
+        check(Handler.delayed.size == if (honor) 1 else 0)
+        runDelayed()
+        check(service.killProcessOnDestroy == honor && it.context.broadcasts.size == if (honor) 1 else 0)
+        it.nextConnection(); it.publish(); val fresh = it.audio
+        oldQuit(false)
+        check(!it.disconnected && it.audio === fresh)
+        check(it.context.broadcasts.size == if (honor) 1 else 0)
+    }
+    closing { val quit = it.quitCallback(); quit(true); quit(true)
+        check(it.disconnected && it.context.broadcasts.size == 1 && Handler.delayed.size == 1)
+        runDelayed(); check(service.killProcessOnDestroy)
+    }
     println("PASS first disconnect owns app-exit policy; duplicate and retired quit callbacks cannot override it")
+
+    closing(session = false) { it.disconnect(isUserExit = false)
+        check(it.disconnected && it.context.broadcasts.isEmpty() && Handler.delayed.isEmpty()) { "a failed handshake closed the app" }
+    }
+    closing { it.quitCallback()(false); it.nextConnection(); it.publish()
+        // Still connecting when the wait ends, so it is asked again; then the session is there.
+        Handler.delayed.poll().run(); check(Handler.delayed.size == 1)
+        check(it.lateHandshake() == true); runDelayed()
+        check(!service.killProcessOnDestroy && it.context.broadcasts.isEmpty()) { "a link that came back closed the app" }
+    }
+    closing { it.quitCallback()(false); it.nextConnection(); it.publish(); check(it.lateHandshake() == true)
+        it.quitCallback()(false); check(Handler.delayed.size == 2)
+        Handler.delayed.poll().run()
+        check(it.context.broadcasts.isEmpty()) { "the first drop's wait closed the app on the second" }
+        runDelayed(); check(service.killProcessOnDestroy)
+    }
+    closing { it.appInUse = { true }; it.quitCallback()(true); check(Handler.delayed.isEmpty() && it.context.broadcasts.isEmpty()) }
+    closing { it.quitCallback()(false); it.appInUse = { true }; runDelayed(); check(!service.killProcessOnDestroy) }
+    service.killProcessOnDestroy = false
+    println("PASS close on disconnect spares failed attempts, links that come back and an app in use")
 }

@@ -75,6 +75,7 @@ class CommManager {
  private var _scope=CoroutineScope(SupervisorJob()+queue)
  private fun newDisconnectScope()=CoroutineScope(SupervisorJob()+queue)
  private val _connectionState=MutableStateFlow<ConnectionState>(ConnectionState.Connected)
+ var appInUse:(()->Boolean)?=null;private var closeOwedBy:ConnectionState.Disconnected?=null
  @Volatile private var _disconnectJob:Job?=null
  private var onAaMediaMetadata:((Any,Any)->Unit)?=null
  private var onAaPlaybackStatus:((Any,Any)->Unit)?=null
@@ -129,6 +130,7 @@ for name in ['SettingsRestartRecovery.kt', 'SameEndpointConnectPolicy.kt', 'Conn
 (OUT/'UsbRecoveryDevice.kt').write_text((base/'connection/usb/UsbRecoveryDevice.kt').read_text().replace('package com.andrerinas.openheadunit.connection.usb', 'package lifecycle'))
 (OUT/'AaPresentationSession.kt').write_text((base/'aap/AaPresentationSession.kt').read_text().replace('package com.andrerinas.openheadunit.aap', 'package lifecycle'))
 (OUT/'EndCausePolicy.kt').write_text((base/'connection/EndCausePolicy.kt').read_text().replace('package com.andrerinas.openheadunit.connection', 'package lifecycle').replace('import com.andrerinas.openheadunit.connection.CommManager.EndCause\n', ''))
+(OUT/'CloseOnDisconnectPolicy.kt').write_text((base/'connection/CloseOnDisconnectPolicy.kt').read_text().replace('package com.andrerinas.openheadunit.connection', 'package lifecycle'))
 (OUT/'FinalMessageDelivery.kt').write_text((base/'aap/FinalMessageDelivery.kt').read_text().replace('package com.andrerinas.openheadunit.aap', 'package lifecycle'))
 # These endpoint predicates must be the real ones when testing the terminal route snapshot.
 for declaration in ['val isWirelessSession:', 'val isLoopbackSession:']:
@@ -136,7 +138,7 @@ for declaration in ['val isWirelessSession:', 'val isLoopbackSession:']:
     manager_head += comm[start:comm.index('\n\n', start)] + '\n'
 manager=manager_head+'\n'.join(extract(comm,n) for n in [
  'suspend fun startHandshake()', 'private inline fun withLiveTransport(', 'suspend fun startReading()',
- 'private fun reachedSsl()', 'private fun transportedQuited(', 'fun applyAudioSettings()', 'fun disconnect(', 'fun cancelPendingSettingsRestart()', 'internal fun rearmSnapshot()', 'private fun doDisconnect(',
+ 'private fun reachedSsl()', 'private fun transportedQuited(', 'private fun closeAppAfter(', 'private fun closeUnlessBack(', 'private fun closeApp(', 'fun applyAudioSettings()', 'fun disconnect(', 'fun cancelPendingSettingsRestart()', 'internal fun rearmSnapshot()', 'private fun doDisconnect(',
  'private suspend fun connectIp(', 'private suspend fun connectUsb(', 'fun disconnectForLinkLoss(', 'fun destroy()',
  'fun setProjectionVideoFocusSuppressed('
 ])+'\n}\n'

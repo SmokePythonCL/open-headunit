@@ -77,6 +77,9 @@ for marker, declaration, source in [
     ("APPLY", "fun applyAudioSettings()", comm),
     ("ADVANCE", "private inline fun withLiveTransport(", comm),
     ("DISCONNECT", "fun disconnect(", comm),
+    ("CLOSE_AFTER", "private fun closeAppAfter(", comm),
+    ("CLOSE_UNLESS_BACK", "private fun closeUnlessBack(", comm),
+    ("CLOSE_APP", "private fun closeApp(", comm),
     ("CANCEL_SETTINGS", "fun cancelPendingSettingsRestart()", comm),
     ("END_CAUSE", "enum class EndCause", comm),
     ("DISCONNECTED_STATE", "class Disconnected(", comm),
@@ -101,6 +104,10 @@ end_cause_policy.write_text((repo / "app/src/main/java/com/andrerinas/openheadun
                             .replace("package com.andrerinas.openheadunit.connection", "package com.andrerinas.openheadunit.decoder.audio")
                             .replace("import com.andrerinas.openheadunit.connection.CommManager.EndCause\n", ""))
 sources.append(end_cause_policy)
+close_policy = output / "CloseOnDisconnectPolicy.kt"
+close_policy.write_text((repo / "app/src/main/java/com/andrerinas/openheadunit/connection/CloseOnDisconnectPolicy.kt").read_text()
+                        .replace("package com.andrerinas.openheadunit.connection", "package com.andrerinas.openheadunit.decoder.audio"))
+sources.append(close_policy)
 raise_policy = output / "ProjectionRaiseDeadlinePolicy.kt"
 raise_policy.write_text((repo / "app/src/main/java/com/andrerinas/openheadunit/aap/ProjectionRaiseDeadlinePolicy.kt").read_text()
                         .replace("package com.andrerinas.openheadunit.aap", "package com.andrerinas.openheadunit.decoder.audio"))

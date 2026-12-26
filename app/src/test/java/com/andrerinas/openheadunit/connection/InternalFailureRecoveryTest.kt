@@ -95,6 +95,15 @@ class InternalFailureRecoveryTest {
         }
     }
 
+    @Test fun failedHandshakeKeepsTheAppOpenForItsRecovery() {
+        Fixture().use { f ->
+            `when`(f.settings.killOnDisconnect).thenReturn(true)
+            f.states.value = ConnectionState.StartingTransport
+            f.manager.disconnect(sendByeBye = false, isUserExit = false)
+            f.assertRecoverable()
+        }
+    }
+
     @Test fun readingStartupFailureDoesNotBecomeUserExit() = runBlocking {
         Fixture().use { f ->
             val transport = mock(AapTransport::class.java)

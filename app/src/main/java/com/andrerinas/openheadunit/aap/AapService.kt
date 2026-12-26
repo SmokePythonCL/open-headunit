@@ -2328,13 +2328,11 @@ class AapService : Service() {
         // A failed USB open has no live AAP resources to retire. Its Save loop and fallback
         // still own recovery; an end after the open has run onConnected and needs the full cleanup.
         if (!state.hadPhysicalConnection && state.settingsRetryOwner?.acceptsSettingsRestart(state) == true) return
-        cancelProjectionRaiseDeadline()
         lastSentTelemetry = null
         // Down notices clear an armed watch even after the carrier already dropped the sink.
         if (Esp32RelaySession.hasSavedEsp32Relay(this)) {
             Esp32RelaySession.notifyProjection(false)
         }
-        // Consumed by every end, so a mark that no Native re-arm reads cannot mute a later wake.
         // Consume the ending session's bookkeeping even when a later explicit Start has
         // already superseded this notification. Attempt policy (cooldown, Self resources,
         // reconnect) is fenced separately from ended-session resources such as GPS and

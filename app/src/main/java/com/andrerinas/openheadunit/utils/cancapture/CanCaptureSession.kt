@@ -17,7 +17,8 @@ internal object CanCaptureSession {
 
     enum class Phase(val id: String) { IDLE("idle"), BASELINE("before"), ACTION("action"), DONE("after"), TRIP_RUNNING("trip") }
 
-    var phase: Phase = Phase.IDLE
+    /** Read off the main thread too, to keep the app open during a trip. */
+    @Volatile var phase: Phase = Phase.IDLE
         private set
     var step: CanCaptureStep = CanCaptureStep.values().first()
         private set

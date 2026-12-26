@@ -124,6 +124,7 @@ class Service {
     val reconnectPlayback=ReconnectPlayback(); val mediaNotification=MediaNotification()
     var gpsStops=0; var wifiReleases=0; var vpnStops=0; var reconnects=0; var deadlineCancels=0
     fun cancelProjectionRaiseDeadline() { deadlineCancels++ }
+    private var lastSentTelemetry: Any?=null
     fun cancelAllBtAutoDisconnects() {}
     fun releaseWifiLock() { wifiReleases++ }
     fun stopDummyVpn(r: DummyVpnPolicy.Reason) { vpnStops++ }

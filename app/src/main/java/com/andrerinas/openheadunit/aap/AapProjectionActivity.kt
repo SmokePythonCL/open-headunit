@@ -1349,9 +1349,9 @@ class AapProjectionActivity : SurfaceActivity(), IProjectionView.Callbacks, Vide
                             } else {
                                 showDisconnectNotice(state)
                             }
-                            // Only finish immediately if the user explicitly exited, it was a clean close, or killOnDisconnect is enabled.
-                            if (!state.isSettingsRestart && (state.isUserExit || state.isClean || settings.killOnDisconnect)) {
-                                AppLog.i("AapProjectionActivity: Finishing because state isUserExit=${state.isUserExit}, isClean=${state.isClean}, killOnDisconnect=${settings.killOnDisconnect}")
+                            // Only finish immediately if somebody ended the session. A dropped link gets its chance to come back.
+                            if (!state.isSettingsRestart && (state.isUserExit || state.isClean)) {
+                                AppLog.i("AapProjectionActivity: Finishing because state isUserExit=${state.isUserExit}, isClean=${state.isClean}")
                                 hideReconnectingOverlay("the session ended")
                                 finish()
                             } else {

@@ -11,6 +11,9 @@ import com.andrerinas.openheadunit.connection.carkey.CarKeysManager
 import com.andrerinas.openheadunit.utils.SUExecutor
 import com.andrerinas.openheadunit.utils.Settings
 import com.andrerinas.openheadunit.aap.NightOverlayState
+import com.andrerinas.openheadunit.aap.AapService
+import com.andrerinas.openheadunit.main.SettingsActivity
+import com.andrerinas.openheadunit.utils.cancapture.CanCaptureSession
 
 class AppComponent(private val app: App) {
 
@@ -51,5 +54,11 @@ class AppComponent(private val app: App) {
 
     init {
         commManager.keyLearning = { carKeysManager.isLearning }
+        commManager.appInUse = {
+            val service = AapService.instance
+            SettingsActivity.isVisible || CanCaptureSession.phase == CanCaptureSession.Phase.TRIP_RUNNING ||
+                commManager.boxKeys?.isLive == true ||
+                service?.carPlayNativeManagerIfMade?.isLive == true || service?.carPlayWirelessManagerIfMade?.isLive == true
+        }
     }
 }
