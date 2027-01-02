@@ -1,6 +1,6 @@
 # Plan: mejoras para la Topway T3L en el Forthing T5 L
 
-Estado: **fase 1 implementada y captura estacionado hecha; falta un viaje**. El resto sigue en borrador.
+Estado: **fase 1 implementada, captura estacionado y viaje hechos**. El resto sigue en borrador.
 
 ## Punto de partida
 
@@ -30,7 +30,7 @@ En **Información del vehículo → Captura CAN guiada**.
 - El archivo se reproduce en un test con `CanFrames.parse` y `TopwayCarState.handleTwMessage`.
 
 ### 1.2 Caducidad
-- Solo vencen velocidad y RPM, a los 3 s sin trama. El auto avisa una vez por cambio, así que freno, luces y reversa valen aunque no se repitan.
+- Solo vencen velocidad y RPM, a los 3 s sin trama. Una velocidad 0 no vence: detenido, la caja calla. El auto avisa una vez por cambio, así que freno, luces y reversa valen aunque no se repitan.
 - Una trama que dice "sin valor" no renueva el dato anterior.
 
 ### 1.3 Datos desconocidos hacia Android Auto
@@ -49,16 +49,25 @@ La radio se identifica como variante `X5`.
 | Puertas y portalón | Llegan en `7D/05`, con izquierda y derecha al revés. Corregido |
 | Freno de mano | El bit queda siempre en "puesto". Se trata como desconocido |
 | Cinturones, limpiaparabrisas, seguros, capó | El auto no los informa (pasos hechos, ninguna trama) |
-| RPM | Nada con el motor en ralentí. Confirmar en el viaje |
+| RPM | Nada con el motor en ralentí |
 | Ajustes BCM | Solo responde `0x40`. La pantalla original X5 no ofrece ninguno |
+
+### Resultado del viaje (2027-01-02, 20 min, 17 km)
+
+| Dato | Resultado |
+|---|---|
+| Velocidad (`7D/03`) | Llega cada 0,1 s. La escala es 0,05625/8 km/h por unidad, no 1/100: calza con el odómetro en cada km. Corregido |
+| Velocidad detenido | La caja calla tras el último 0, hasta 97 s |
+| Velocidad promedio | Siempre 0 |
+| Odómetro (`7D/04`) | Llega una vez por km. Sin autonomía ni parciales |
+| RPM, temperaturas, voltaje, consumo, pulsos de rueda | No llegaron en todo el viaje |
 
 ### Pendiente
 
-1. Grabar un viaje corto para saber si llegan velocidad, RPM, odómetro y temperaturas.
-2. Comparar velocidad, RPM, kilometraje y temperaturas contra el tablero.
-3. Medir cada cuánto llega cada trama, y si la reversa se repite o llega una sola vez.
-4. Probar la tecla Phone sin llamada, con una entrante y durante una llamada.
-5. Probar la marca del firmware (3.1).
+1. Comparar velocidad y kilometraje contra el tablero.
+2. Medir si la reversa se repite o llega una sola vez.
+3. Probar la tecla Phone sin llamada, con una entrante y durante una llamada.
+4. Probar la marca del firmware (3.1).
 
 Las capturas sin VIN quedan como datos de test. **Hasta cerrar esta fase no se agregan escrituras al BCM.**
 

@@ -60,6 +60,12 @@ object TopwayCarState {
     const val CAN_CMD_DFM_VEHICLE_INFO = 0x7D
 
     /** Sub-frames of [CAN_CMD_DFM_VEHICLE_INFO] read in more than one place; see [parseDfmTelemetry]. */
+    /**
+     * The CAN standard 0.05625 km/h step, shifted left by 3. Over 17 km on a T5 L with the X5 box it
+     * matched the odometer on every kilometre, where the 1/100 of the stock app read 42 % high.
+     */
+    internal const val DFM_SPEED_KMH_PER_BIT = 0.05625f / 8f
+
     private const val DFM_SUB_LIGHTS = 0x01
     private const val DFM_SUB_STATUS = 0x06
     private const val DFM_SUB_DOORS_X5 = 0x05
@@ -643,7 +649,7 @@ object TopwayCarState {
      * | 00  | VIN, 17 ASCII characters |
      * | 01  | lights: 7 position, 6 low, 5 high, 4 left, 3 right, 2 front fog, 1 rear fog |
      * | 02  | wiper level, bits 2..0 |
-     * | 03  | speed u16/100, average speed u16/100 (km/h) |
+     * | 03  | speed, average speed: u16 * [DFM_SPEED_KMH_PER_BIT] (km/h) |
      * | 04  | odometer u24 (km), range u16/10, trip A u24/10, trip B u24/10 |
      * | 06  | 5 driver belt, 4 passenger belt, 3 ACC, 2 light, 1 reverse, 0 handbrake |
      * | 07  | fuel use u16/10, average u16/10 (L/100 km) |
@@ -669,7 +675,7 @@ object TopwayCarState {
             val high = u8(at + 2) ?: return null
             return ((high shl 16) or (u8(at + 1)!! shl 8) or u8(at)!!).takeIf { it != 0xFFFFFF }
         }
-        fun speed(at: Int): Float? = u16(at)?.let { (it / 100f).coerceIn(0f, 300f) }
+        fun speed(at: Int): Float? = u16(at)?.let { (it * DFM_SPEED_KMH_PER_BIT).coerceIn(0f, 300f) }
         fun fuel(at: Int): Float? = u16(at)?.takeIf { it <= 1000 }?.let { it / 10f }
         fun temperature(at: Int): Int? = u8(at)?.takeIf { it in 1..215 }?.let { it - 40 }
 

@@ -28,9 +28,9 @@ class TopwayTelemetryFreshnessTest {
     @Test
     fun `speed expires when its frame stops and stays while it comes`() {
         for (at in 0L..20_000L step 1_000L) {
-            frame(at, 0x03, 0x10, 0x27)
+            frame(at, 0x03, 0x00, 0x32)
             TopwayCarState.expireStaleTelemetry(at)
-            assertEquals(100f, state.speedKmh!!, 0f)
+            assertEquals(90f, state.speedKmh!!, 0f)
         }
         TopwayCarState.expireStaleTelemetry(23_000L)
         assertNotNull(state.speedKmh)
@@ -39,8 +39,19 @@ class TopwayTelemetryFreshnessTest {
     }
 
     @Test
+    fun `a stopped car stays at 0 while the box is silent`() {
+        frame(0L, 0x03, 0x00, 0x32)
+        frame(1_000L, 0x03, 0x00, 0x00)
+        TopwayCarState.expireStaleTelemetry(97_000L)
+        assertEquals(0f, state.speedKmh!!, 0f)
+        frame(98_000L, 0x03, 0x00, 0x32)
+        TopwayCarState.expireStaleTelemetry(101_001L)
+        assertNull(state.speedKmh)
+    }
+
+    @Test
     fun `a frame that says no value does not renew the old speed`() {
-        frame(0L, 0x03, 0x10, 0x27)
+        frame(0L, 0x03, 0x00, 0x32)
         frame(2_900L, 0x03, 0xFF, 0xFF)
         TopwayCarState.expireStaleTelemetry(3_001L)
         assertNull(state.speedKmh)

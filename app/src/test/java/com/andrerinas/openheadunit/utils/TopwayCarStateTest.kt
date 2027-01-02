@@ -111,7 +111,7 @@ class TopwayCarStateTest {
 
     @Test
     fun `sub 03 carries the speeds`() {
-        val state = telemetry(0x03, 0x20, 0x1C, 0x94, 0x11)!! // 72.00 and 45.00 km/h
+        val state = telemetry(0x03, 0x00, 0x28, 0x00, 0x19)!! // 72.00 and 45.00 km/h
         assertEquals(72.0f, state.speedKmh!!, 0.01f)
         assertEquals(45.0f, state.avgSpeedKmh!!, 0.01f)
         assertEquals(20_000, state.speedMetersPerSecE3)
@@ -363,12 +363,12 @@ class TopwayCarStateTest {
         assertTrue(TopwayCarState.headlightNight!!)
         assertFalse(TopwayCarState.isManualHeadlightOn)
 
-        // Driving at 90.00 km/h (9000 = 0x2328 -> b1=0x28, b2=0x23) at t = 2s (inside tunnel window)
+        // Driving at 90.00 km/h (12800 = 0x3200 -> b1=0x00, b2=0x32) at t = 2s (inside tunnel window)
         TopwayCarState.handleTwMessage(
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x03, 0x28, 0x23, 0x00, 0x00),
+            obj = byteArrayOf(0x03, 0x00, 0x32, 0x00, 0x00),
             nowMs = 2_000L,
         )
         assertTrue(TopwayCarState.resolveEffectiveCarSignalNight(isAstronomicalNight = false)!!)
@@ -378,7 +378,7 @@ class TopwayCarStateTest {
             what = TopwayCarState.WHAT_CANBUS,
             arg1 = TopwayCarState.CAN_CMD_DFM_VEHICLE_INFO,
             arg2 = 0,
-            obj = byteArrayOf(0x03, 0x28, 0x23, 0x00, 0x00),
+            obj = byteArrayOf(0x03, 0x00, 0x32, 0x00, 0x00),
             nowMs = 183_000L,
         )
         assertTrue(TopwayCarState.isManualHeadlightOn)
