@@ -1,5 +1,7 @@
 package com.andrerinas.openheadunit
 
+import com.andrerinas.openheadunit.app.ForegroundServiceStart
+import android.content.ComponentName
 import android.app.Activity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +39,9 @@ class App : Application(), Application.ActivityLifecycleCallbacks {
     private val component: AppComponent by lazy {
         AppComponent(this)
     }
+
+    override fun startForegroundService(service: Intent): ComponentName? =
+        ForegroundServiceStart.start(service, plain = ::startService, foreground = { super.startForegroundService(it) })
 
     override fun attachBaseContext(base: Context?) {
         super.attachBaseContext(base)

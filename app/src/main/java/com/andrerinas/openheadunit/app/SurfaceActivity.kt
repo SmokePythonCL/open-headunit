@@ -1,5 +1,7 @@
 package com.andrerinas.openheadunit.app
 
+import android.content.ComponentName
+import android.content.Intent
 import android.content.Context
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
@@ -12,6 +14,9 @@ import com.andrerinas.openheadunit.utils.LocaleHelper
  * which would destroy the video surface mid-session.
  */
 abstract class SurfaceActivity : AppCompatActivity() {
+
+    override fun startForegroundService(service: Intent): ComponentName? =
+        ForegroundServiceStart.start(service, plain = ::startService, foreground = { super.startForegroundService(it) })
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))

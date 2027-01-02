@@ -1,5 +1,6 @@
 package com.andrerinas.openheadunit.app
 
+import android.content.ComponentName
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -84,6 +85,9 @@ class UsbAttachedActivity : Activity() {
             else -> DeviceSource.AMBIGUOUS
         }
     }
+
+    override fun startForegroundService(service: Intent): ComponentName? =
+        ForegroundServiceStart.start(service, plain = ::startService, foreground = { super.startForegroundService(it) })
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

@@ -1,5 +1,7 @@
 package com.andrerinas.openheadunit.app
 
+import android.content.ComponentName
+import android.content.Intent
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -41,6 +43,9 @@ open class BaseActivity : AppCompatActivity() {
     private var currentHudMirroring: Boolean = false
     private var currentHomeBackgroundImagePath: String? = null
     private var backgroundTarget: CustomTarget<Bitmap>? = null
+
+    override fun startForegroundService(service: Intent): ComponentName? =
+        ForegroundServiceStart.start(service, plain = ::startService, foreground = { super.startForegroundService(it) })
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))
